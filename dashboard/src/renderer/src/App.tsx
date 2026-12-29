@@ -1,0 +1,175 @@
+import type { Settings, SettingsPatch } from '@shared/types'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Backdrop } from './Backdrop'
+import { Clock } from './Clock'
+import { useDeck } from './deck'
+import { useLive, useNow } from './hooks'
+import { GearIcon } from './icons'
+import { MicButton } from './MicButton'
+import { SettingsSheet } from './SettingsSheet'
+import { currentSpan, phaseAt, skyFor } from './sky'
+import { useVoice } from './useVoice'
+import { LIGHTS_PER_VIEW, LightsView } from './views/LightsView'
+import { VoiceView } from './views/VoiceView'
+import { WeatherView } from './views/WeatherView'
+
+/** A view nobody has touched for this long gives way to the home screen. */
+const RETURN_HOME_MS = 120_000
+
+/** One stop in the row of views to the right of the home screen. */
+interface View {
+  id: string
+  title: string
+  content: ReactNode
+}
+
+export function App() {
+  const now = useNow()
+  const home = useLive(window.dashboard.getHome, window.dashboard.onHome)
+  const weather = useLive(window.dashboard.getWeather, window.dashboard.onWeather)
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const { voice, level, start, finish, dismiss } = useVoice()
+  const talking = voice.phase !== 'idle'
+
+  useEffect(() => void window.dashboard.getSettings().then(setSettings), [])
+
+  const forecast = weather?.state === 'ready' ? weather.weather : null
+  const span = currentSpan(now, forecast)
+  const phase = phaseAt(now, span)
+  const sky = forecast ? skyFor(forecast.code) : 'clear'
+  useEffect(() => {
+    document.documentElement.dataset.phase = phase
+    document.documentElement.dataset.sky = sky
+  }, [phase, sky])
+
+  // To add a view, add it here. Swiping, dots and the return home come with it.
+  const views: View[] = []
+  if (home && settings) {
+    const chosen = settings.lights
+    const lights = chosen ? home.lights.filter((light) => chosen.includes(light.id)) : home.lights
+    const groups = Math.max(1, Math.ceil(lights.length / LIGHTS_PER_VIEW))
+    for (let i = 0; i < groups; i++) {
+      const title = groups > 1 ? `Lights, ${i + 1} of ${groups}` : 'Lights'
+      views.push({
+        id: `lights-${i}`,
+        title,
+        content: (
+          <LightsView
+            title={title}
+            home={home}
+            lights={lights.slice(i * LIGHTS_PER_VIEW, (i + 1) * LIGHTS_PER_VIEW)}
+            onSettings={() => setSettingsOpen(true)}
+          />
+        )
+      })
+    }
+    if (forecast) {
+      views.push({
+        id: 'weather',
+        title: 'Weather',
+        content: <WeatherView now={now} weather={forecast} place={settings.place} />
+      })
+    }
+  }
+
+  const stage = useRef<HTMLElement>(null)
+  const { page, go, handlers } = useDeck(stage, views.length, talking)
+
+  useEffect(() => {
+    if (page === 0 || settingsOpen || talking) return
+    let timer = 0
+    const wait = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(() => go(0), RETURN_HOME_MS)
+    }
+    const signs = ['pointerdown', 'wheel', 'keydown'] as const
+    signs.forEach((sign) => window.addEventListener(sign, wait))
+    wait()
+    return () => {
+      clearTimeout(timer)
+      signs.forEach((sign) => window.removeEventListener(sign, wait))
+    }
+  }, [page, settingsOpen, talking])
+
+  useEffect(() => {
+    if (settingsOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (talking) return void (event.key === 'Escape' && dismiss())
+      if (event.key === 'ArrowRight') go(page + 1)
+      else if (event.key === 'ArrowLeft') go(page - 1)
+      else if (event.key === 'Escape') go(0)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [page, settingsOpen, talking])
+
+  const save = async (patch: SettingsPatch) => {
+    // Show the choice at once, so a control never snaps back while it's being saved.
+    const { token: _token, homeUrl: _homeUrl, ...choices } = patch
+    setSettings((before) => before && { ...before, ...choices })
+    try {
+      setSettings(await window.dashboard.saveSettings(patch))
+    } catch (error) {
+      setSettings(await window.dashboard.getSettings())
+      throw error
+    }
+  }
+
+  const ready = home && weather && settings
+  const folded = page > 0 || talking
+
+  return (
+    <>
+      <main className="stage" ref={stage} {...handlers}>
+        {ready && (
+          <>
+            <Backdrop now={now} span={span} weather={forecast} />
+            <button type="button" className="soft gear" aria-label="Settings" inert={folded} onClick={() => setSettingsOpen(true)}>
+              <GearIcon />
+            </button>
+            <Clock
+              now={now}
+              weather={weather}
+              night={!span.daytime}
+              folded={folded}
+              onHome={() => (talking ? dismiss() : go(0))}
+              onWeather={() => {
+                if (talking) return
+                if (forecast) go(views.findIndex(({ id }) => id === 'weather') + 1)
+                else setSettingsOpen(true)
+              }}
+            />
+
+            <div className="views">
+              <div className="track">
+                {views.map(({ id, title, content }, i) => (
+                  <section key={id} className="view" aria-label={title} inert={page !== i + 1 || talking}>
+                    {content}
+                  </section>
+                ))}
+              </div>
+              <VoiceView voice={voice} level={level} onDismiss={dismiss} />
+            </div>
+
+            <MicButton voice={voice} level={level} onStart={() => void start()} onFinish={finish} />
+            <nav className="dots" aria-label="Views" inert={talking}>
+              {['Home', ...views.map(({ title }) => title)].map((title, i) => (
+                <button
+                  key={title}
+                  type="button"
+                  aria-label={title}
+                  aria-current={page === i ? 'page' : undefined}
+                  onClick={() => go(i)}
+                />
+              ))}
+            </nav>
+          </>
+        )}
+      </main>
+      {settingsOpen && home && settings && (
+        <SettingsSheet settings={settings} home={home} onSave={save} onClose={() => setSettingsOpen(false)} />
+      )}
+    </>
+  )
+}

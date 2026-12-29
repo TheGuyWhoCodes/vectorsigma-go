@@ -1,0 +1,323 @@
+/* Sizes are drawn for the Pixelbook's 1920 x 1080 screen, where 1rem is 16px.
+   Everything scales from there, and wider or taller screens get more room. */
+:root {
+  font-size: min(calc(100vw / 120), calc(100vh / 67.5));
+
+  /* The one surface is the sky. Views sit on a deeper shade of the same air. */
+  --high: #17508f;
+  --low: #4b8fc6;
+  --land: rgb(9 38 74 / 0.42);
+  --panel: #113b69;
+
+  --text: #fff;
+  --muted: rgb(255 255 255 / 0.76);
+  --soft: rgb(255 255 255 / 0.13);
+  --lamp: #ffcf7a;
+  --rain: #a9dbff;
+  --ink: #2a1c05;
+
+  --strip: 15vw;
+  --margin: 3.5rem;
+
+  color-scheme: dark;
+  color: var(--text);
+  font-family: 'Mona Sans Variable', sans-serif;
+  font-weight: 450;
+  letter-spacing: -0.005em;
+}
+
+:root[data-sky='cloudy'] { --high: #3d566c; --low: #7893a5; --land: rgb(24 41 55 / 0.45); --panel: #2a4053; }
+:root[data-sky='wet'] { --high: #304659; --low: #5f7a8b; --land: rgb(17 31 43 / 0.48); --panel: #223545; }
+:root[data-sky='snowy'] { --high: #4e667b; --low: #788fa0; --land: rgb(33 51 66 / 0.45); --panel: #354c60; }
+:root[data-phase='dawn'] { --high: #3b5488; --low: #c27b56; --land: rgb(47 36 62 / 0.52); --panel: #2e3b63; }
+:root[data-phase='dusk'] { --high: #2c2a5e; --low: #cf6f5a; --land: rgb(32 18 46 / 0.55); --panel: #28234f; }
+:root[data-phase='night'] { --high: #070d1c; --low: #1d3157; --land: rgb(3 7 17 / 0.5); --panel: #0d172b; }
+:root[data-phase='night'][data-sky='cloudy'] { --high: #0e141d; --low: #2a3645; --panel: #141c27; }
+:root[data-phase='night'][data-sky='wet'] { --high: #0b1219; --low: #22303d; --panel: #111a23; }
+:root[data-phase='night'][data-sky='snowy'] { --high: #141c28; --low: #3b4b5f; --panel: #1b2533; }
+
+* { box-sizing: border-box; margin: 0; }
+
+body { height: 100vh; overflow: hidden; background: var(--panel); user-select: none; }
+
+button, input, select { font: inherit; letter-spacing: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; padding: 0; text-align: left; }
+button:disabled { cursor: default; }
+em { font-style: normal; }
+b, strong { font-weight: 600; }
+:focus-visible { outline: 0.25rem solid var(--lamp); outline-offset: 0.3rem; }
+
+.soft { height: 5rem; padding: 0 2.2rem; border-radius: 2.5rem; background: var(--soft); font-size: 1.8rem; font-weight: 550; white-space: nowrap; }
+.soft:active { background: rgb(255 255 255 / 0.24); }
+.line-icon { width: 3rem; height: 3rem; fill: none; stroke: currentColor; stroke-width: 3.4; stroke-linecap: round; }
+.line-icon .solid { fill: currentColor; stroke: none; }
+
+.weather-icon { flex: none; width: 1em; height: 1em; fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; }
+.weather-icon .disc { fill: var(--lamp); }
+.weather-icon .rays { stroke: var(--lamp); }
+.weather-icon .cloud { fill: #fff; }
+.weather-icon .drops { stroke: var(--rain); }
+.weather-icon .flakes { stroke: #fff; stroke-width: 4.5; }
+.weather-icon .bolt { fill: var(--lamp); }
+
+/* --position, --fold and --talk come from deck.ts, on every frame of a swipe. */
+.stage { --position: 0; --fold: 0; --talk: 0; position: fixed; inset: 0; overflow: hidden; touch-action: none; }
+
+/* The sky */
+
+.backdrop { position: absolute; inset: 0; background: linear-gradient(var(--high), var(--low)); }
+.orb { position: absolute; width: 11rem; height: 11rem; translate: -50% -50%; border-radius: 50%; background: #fff3d1; opacity: calc(1 - var(--fold)); }
+.orb::before {
+  content: '';
+  position: absolute;
+  inset: -26rem;
+  background: radial-gradient(closest-side, rgb(255 236 190 / 0.62) 17%, rgb(255 234 184 / 0.26) 30%, rgb(255 232 178 / 0.09) 58%, transparent);
+}
+.orb:has(svg) { background: none; }
+.orb:has(svg)::before { background: radial-gradient(closest-side, rgb(196 214 255 / 0.16) 17%, transparent); }
+.orb svg { position: relative; display: block; width: 100%; height: 100%; fill: #f1eddd; }
+.orb .dark-side { fill: rgb(255 255 255 / 0.06); }
+/* Behind cloud, there's only a glow. */
+:root:not([data-sky='clear']) .orb { background: none; }
+:root:not([data-sky='clear']) .orb::before { background: radial-gradient(closest-side, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.1) 45%, transparent); }
+:root[data-phase='night']:not([data-sky='clear']) .orb::before { opacity: 0.35; }
+:root:not([data-sky='clear']) .orb svg { opacity: 0.35; }
+
+.ridge { position: absolute; inset: auto 0 0; height: 23rem; opacity: calc(1 - var(--fold) * 1.6); }
+.ridge svg { width: 100%; height: 100%; display: block; fill: var(--land); }
+.ridge ol { position: absolute; inset: 0; padding: 0; list-style: none; }
+.ridge li { position: absolute; inset: 0 auto; width: 10rem; margin-left: -5rem; text-align: center; font-size: 1.7rem; }
+.ridge li > * { position: absolute; left: 0; right: 0; }
+.ridge strong { padding-bottom: 0.7rem; font-size: 2.7rem; font-weight: 560; }
+.ridge em { bottom: 7.9rem; color: var(--rain); font-weight: 600; }
+.ridge li > span { bottom: 5.5rem; color: var(--muted); }
+
+.gear { position: absolute; top: var(--margin); right: var(--margin); display: grid; place-items: center; width: 5.6rem; height: 5.6rem; padding: 0; border-radius: 50%; }
+
+/* The clock. Everything keeps its left edge, so folding only stacks and shrinks it. */
+
+/* Folding goes in turns, so the numbers never cross: shrink, then drop the minutes, then tuck them under. */
+.clock {
+  --scale: calc(1 - min(1, var(--fold) * 1.7) * 0.615);
+  --drop: clamp(0, (var(--fold) - 0.3) / 0.35, 1);
+  --tuck: clamp(0, (var(--fold) - 0.58) / 0.42, 1);
+}
+.clock > * { position: absolute; left: var(--margin); transform-origin: 0 0; }
+
+.date.long { top: 4rem; font-size: 3rem; font-weight: 520; opacity: calc(1 - var(--fold) * 3); }
+.date.short { top: 23.2rem; font-size: 1.95rem; font-weight: 560; opacity: calc(var(--fold) * 3 - 2); }
+
+.face {
+  top: calc(10.5rem - var(--fold) * 7rem);
+  width: calc(var(--strip) + (1 - var(--fold)) * 60rem);
+  height: calc(22rem - var(--fold) * 4rem);
+  font-size: 27rem;
+  font-weight: 520;
+  font-stretch: 92%;
+  letter-spacing: -0.035em;
+  line-height: 0.76;
+  border-radius: 1rem;
+}
+.face:disabled { color: inherit; }
+.face span { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.face span:nth-child(1) { transform: scale(var(--scale)); }
+.face span:nth-child(2) {
+  transform: translate(calc(var(--scale) * var(--hour-width, 0.6) * 1em), calc(var(--scale) * -0.05em)) scale(var(--scale));
+  opacity: calc(1 - var(--drop) * 2);
+}
+.face span:nth-child(3) {
+  transform:
+    translate(calc((1 - var(--tuck)) * var(--scale) * (var(--hour-width, 0.6) + var(--colon-width, 0.25)) * 1em), calc(var(--drop) * 0.335em))
+    scale(var(--scale));
+}
+
+.conditions { top: calc(35.6rem - var(--fold) * 6.6rem); border-radius: 1rem; }
+.reading { display: flex; align-items: center; transform-origin: 0 0; transform: scale(calc(1 - var(--fold) * 0.46)); white-space: nowrap; }
+.reading .weather-icon { font-size: 7.4rem; margin: 0 1.4rem 0 -0.7rem; }
+.reading strong { font-size: 7.4rem; font-weight: 520; letter-spacing: -0.03em; line-height: 1; }
+.detail { margin-left: 2.6rem; font-size: 2.3rem; line-height: 1.35; opacity: calc(1 - var(--fold) * 3); }
+.detail > *, .brief > * { display: block; }
+.detail span, .brief span { color: var(--muted); }
+.brief { position: absolute; top: 5rem; left: 0; width: calc(var(--strip) - var(--margin) - 1rem); font-size: 1.95rem; line-height: 1.35; opacity: calc(var(--fold) * 3 - 2); }
+.set-place { top: 35rem; opacity: calc(1 - var(--fold) * 3); }
+
+/* Views */
+
+.views {
+  position: absolute;
+  inset: 0 0 0 var(--strip);
+  overflow: hidden;
+  background: var(--panel);
+  border-radius: 3.5rem 0 0 3.5rem;
+  transform: translateX(calc((1 - var(--fold)) * 100%));
+}
+.track {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  transform: translateX(calc(max(0, var(--position) - 1) * -100%));
+  opacity: calc(min(1, var(--position) * 8) * (1 - min(1, var(--talk) * 3)));
+}
+.view { flex: 0 0 100%; min-width: 0; display: flex; flex-direction: column; padding: var(--margin) var(--margin) 7rem; }
+
+.view header { display: flex; align-items: center; gap: 1.4rem; height: 5rem; margin-bottom: 2.6rem; }
+.view h1 { font-size: 4.2rem; font-weight: 560; letter-spacing: -0.025em; line-height: 1; white-space: nowrap; }
+.view header p { flex: 1; min-width: 0; margin: 0.9rem 0 0 0.8rem; font-size: 1.95rem; line-height: 1.2; color: var(--muted); }
+
+.empty { margin: auto; display: grid; justify-items: center; gap: 2rem; font-size: 2.6rem; }
+
+.lights { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 32rem)); grid-auto-rows: minmax(0, 1fr); gap: 1.6rem; }
+.light { position: relative; overflow: hidden; border-radius: 2.4rem; background: var(--soft); }
+.light:disabled { opacity: 0.5; }
+.light:focus-visible { outline-offset: -0.25rem; }
+.label { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 1.9rem 2rem; }
+.label.fill {
+  background: color-mix(in oklab, var(--bulb), white 12%);
+  color: var(--ink);
+  clip-path: inset(calc(100% - var(--level) * 1%) 0 0 0);
+  transition: clip-path 0.22s ease-out;
+}
+.grip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--level) * 1%);
+  width: 5rem;
+  height: 0.5rem;
+  translate: -50% 1.5rem;
+  border-radius: 1rem;
+  background: rgb(42 28 5 / 0.4);
+  transition: bottom 0.22s ease-out;
+}
+.light:active :is(.fill, .grip) { transition: none; }
+.state { font-size: 3.6rem; font-weight: 540; letter-spacing: -0.03em; line-height: 1.15; }
+.name { font-size: 1.95rem; font-weight: 550; line-height: 1.25; }
+
+.days { flex: 1; display: grid; grid-auto-rows: 1fr; padding: 0; list-style: none; font-size: 2.2rem; }
+.days li { display: grid; grid-template-columns: 17rem 5.5rem 27rem 6rem 1fr 6rem; align-items: center; gap: 1.6rem; }
+.days li + li { border-top: 0.1rem solid rgb(255 255 255 / 0.13); }
+.days h2 { font-size: 2.5rem; font-weight: 580; letter-spacing: -0.015em; }
+.days .weather-icon { font-size: 4.4rem; }
+.days em { display: block; font-size: 1.8rem; color: var(--rain); }
+.low, .high { font-size: 2.9rem; font-weight: 540; }
+.low { text-align: right; color: var(--muted); }
+.range { position: relative; height: 0.9rem; border-radius: 1rem; background: var(--soft); }
+.range span { position: absolute; inset-block: 0; min-width: 0.9rem; border-radius: 1rem; background: var(--lamp); }
+
+/* Voice */
+
+.voice {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2rem;
+  padding: 11rem 9rem 0 var(--margin);
+  opacity: calc(var(--talk) * 3 - 0.6);
+}
+.voice[inert] { pointer-events: none; }
+.heard { font-size: 2.4rem; color: var(--muted); }
+.said {
+  max-height: 34rem;
+  padding-bottom: 0.1em;
+  overflow-y: auto;
+  scrollbar-width: none;
+  font-size: 6.4rem;
+  font-weight: 540;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  text-wrap: pretty;
+}
+.said.long { font-size: 3.6rem; font-weight: 480; letter-spacing: -0.015em; line-height: 1.32; }
+.ripple { position: absolute; inset: auto 0 0; z-index: -1; width: 100%; height: 24rem; fill: var(--lamp); opacity: 0.9; }
+.views { isolation: isolate; }
+
+/* The microphone never moves. */
+
+.mic {
+  --loud: 0;
+  position: absolute;
+  left: var(--margin);
+  bottom: var(--margin);
+  display: grid;
+  place-items: center;
+  width: 8.6rem;
+  height: 8.6rem;
+  border-radius: 50%;
+  background: var(--lamp);
+  color: var(--ink);
+  box-shadow: 0 0 0 calc(var(--loud) * 2.4rem) rgb(255 207 122 / 0.28);
+}
+.mic .line-icon { width: 4.4rem; height: 4.4rem; }
+.mic:active { transform: scale(0.95); }
+.mic:disabled { opacity: 0.6; }
+.mic:focus-visible { outline-color: #fff; }
+
+.dots {
+  position: absolute;
+  left: calc(50% + var(--fold) * var(--strip) / 2);
+  bottom: 0.9rem;
+  display: flex;
+  translate: -50%;
+  opacity: calc(1 - var(--talk) * 3);
+}
+.dots button { width: 3.2rem; height: 4.6rem; display: grid; place-items: center; }
+.dots button::before { content: ''; width: 1rem; height: 1rem; border-radius: 1rem; background: #fff; opacity: 0.4; transition: width 0.2s, opacity 0.2s; }
+.dots button[aria-current]::before { width: 2.4rem; opacity: 1; }
+
+/* Settings */
+
+.settings {
+  margin: 0 0 0 auto;
+  width: 52rem;
+  max-width: 100vw;
+  height: 100vh;
+  max-height: none;
+  padding: var(--margin);
+  border: 0;
+  border-radius: 3.5rem 0 0 3.5rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.3) transparent;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 1.75rem;
+  line-height: 1.4;
+  user-select: text;
+}
+.settings::backdrop { background: rgb(0 6 18 / 0.5); }
+.settings header { display: flex; justify-content: space-between; align-items: center; }
+.settings h1 { font-size: 4.2rem; font-weight: 560; letter-spacing: -0.025em; line-height: 1; }
+.settings section { margin-top: 3.4rem; }
+.settings h2 { font-size: 2.3rem; font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; margin-bottom: 0.4rem; }
+.settings p, .settings label { color: var(--muted); }
+.settings label { display: block; margin-top: 1.2rem; }
+.settings .row { display: flex; gap: 1rem; align-items: center; margin-top: 1.2rem; }
+.settings input:not([type='checkbox']), .settings select {
+  width: 100%;
+  min-width: 0;
+  height: 5rem;
+  padding: 0 1.6rem;
+  border: 0.12rem solid rgb(255 255 255 / 0.5);
+  border-radius: 1.4rem;
+  background: rgb(0 0 0 / 0.18);
+  color: var(--text);
+}
+.settings ::placeholder { color: var(--muted); }
+.settings option { color: #fff; background: #1b2433; }
+.settings label > input:not([type='checkbox']) { margin-top: 0.4rem; }
+.settings .row select { width: auto; flex: 1; }
+.settings button { flex: none; height: 5rem; padding: 0 2.2rem; border-radius: 2.5rem; background: #fff; color: #10233c; font-weight: 580; }
+.settings button:disabled { background: var(--soft); color: var(--muted); }
+.settings button.quiet { background: var(--soft); color: inherit; }
+.settings .hint { margin-top: 0.8rem; font-size: 1.6rem; }
+.settings ul { padding: 0; list-style: none; }
+.settings .choices { display: grid; gap: 0.6rem; margin-top: 1rem; }
+.settings .choices button { width: 100%; background: var(--soft); color: inherit; border-radius: 1.4rem; }
+.settings .checks { columns: 2; }
+.settings .checks label { display: flex; gap: 1rem; align-items: center; min-height: 3.6rem; margin: 0; color: var(--text); }
+.settings .checks input { flex: none; width: 2rem; height: 2rem; margin: 0; accent-color: var(--lamp); }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
