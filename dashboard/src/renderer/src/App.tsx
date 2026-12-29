@@ -1,4 +1,4 @@
-import type { Settings, SettingsPatch } from '@shared/types'
+import type { Settings, SettingsPatch, SystemControl } from '@shared/types'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Backdrop } from './Backdrop'
 import { Clock } from './Clock'
@@ -27,12 +27,20 @@ export function App() {
   const now = useNow()
   const home = useLive(window.dashboard.getHome, window.dashboard.onHome)
   const weather = useLive(window.dashboard.getWeather, window.dashboard.onWeather)
+  const system = useLive(window.dashboard.getSystem, window.dashboard.onSystem)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const { voice, level, start, finish, dismiss } = useVoice()
+  const { voice, level, start, finish, dismiss } = useVoice(
+    // Once the system has a real volume, answers play at full and it does the rest.
+    system?.simulated.includes('volume') === false ? 100 : (settings?.volume ?? 100)
+  )
   const talking = voice.phase !== 'idle'
 
-  useEffect(() => void window.dashboard.getSettings().then(setSettings), [])
+  useEffect(() => {
+    void window.dashboard.getSettings().then(setSettings)
+    // A phone can change them too.
+    return window.dashboard.onSettings(setSettings)
+  }, [])
 
   const forecast = weather?.state === 'ready' ? weather.weather : null
   const span = currentSpan(now, forecast)
@@ -76,6 +84,15 @@ export function App() {
   const stage = useRef<HTMLElement>(null)
   const { page, go, handlers } = useDeck(stage, views.length, talking)
 
+  useEffect(
+    () =>
+      window.dashboard.onGoHome(() => {
+        setSettingsOpen(false)
+        go(0)
+      }),
+    []
+  )
+
   useEffect(() => {
     if (page === 0 || settingsOpen || talking) return
     let timer = 0
@@ -116,6 +133,23 @@ export function App() {
     }
   }
 
+  // Night takes it down to two fifths of what was chosen.
+  const brightness = settings ? Math.max(10, settings.brightness * (settings.dimAtNight && !span.daytime ? 0.4 : 1)) : 100
+  // Until there's a real backlight, darken the picture instead. The same goes for turning the screen off.
+  const pretend = (control: SystemControl) => system?.simulated.includes(control) ?? true
+  const dark = system?.screenOn === false
+  const shade = dark && pretend('screenOn') ? 1 : pretend('backlight') ? ((100 - brightness) / 90) * 0.85 : 0
+  useEffect(() => window.dashboard.setBacklight(Math.round(brightness)), [brightness])
+  useEffect(() => document.documentElement.style.setProperty('--shade', shade.toFixed(3)), [shade])
+
+  useEffect(() => {
+    if (dark) setSettingsOpen(false)
+  }, [dark])
+  const micMuted = system?.micMuted ?? false
+  useEffect(() => {
+    if (micMuted) dismiss()
+  }, [micMuted])
+
   const ready = home && weather && settings
   const folded = page > 0 || talking
 
@@ -152,7 +186,7 @@ export function App() {
               <VoiceView voice={voice} level={level} onDismiss={dismiss} />
             </div>
 
-            <MicButton voice={voice} level={level} onStart={() => void start()} onFinish={finish} />
+            <MicButton voice={voice} muted={micMuted} level={level} onStart={() => void start()} onFinish={finish} />
             <nav className="dots" aria-label="Views" inert={talking}>
               {['Home', ...views.map(({ title }) => title)].map((title, i) => (
                 <button
@@ -167,8 +201,13 @@ export function App() {
           </>
         )}
       </main>
+      {/* When the screen is off, the first touch only wakes it. */}
+      <div
+        className={dark ? 'shade off' : 'shade'}
+        onPointerDown={dark ? () => void window.dashboard.changeSystem({ screenOn: true }) : undefined}
+      />
       {settingsOpen && home && settings && (
-        <SettingsSheet settings={settings} home={home} onSave={save} onClose={() => setSettingsOpen(false)} />
+        <SettingsSheet settings={settings} home={home} micMuted={micMuted} onSave={save} onClose={() => setSettingsOpen(false)} />
       )}
     </>
   )

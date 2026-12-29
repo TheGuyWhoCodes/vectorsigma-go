@@ -1,15 +1,18 @@
 import type { HomeState, Pipeline, Place, Settings, SettingsPatch, Units } from '@shared/types'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Check } from './Check'
 import { plainError } from './hooks'
+import { PhoneSettings } from './PhoneSettings'
 
 interface Props {
   settings: Settings
   home: HomeState
+  micMuted: boolean
   onSave: (patch: SettingsPatch) => Promise<void>
   onClose: () => void
 }
 
-export function SettingsSheet({ settings, home, onSave, onClose }: Props) {
+export function SettingsSheet({ settings, home, micMuted, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => dialog.current?.showModal(), [])
 
@@ -21,17 +24,85 @@ export function SettingsSheet({ settings, home, onSave, onClose }: Props) {
           Done
         </button>
       </header>
+      <DisplaySettings settings={settings} micMuted={micMuted} onSave={onSave} />
       <WeatherSettings settings={settings} onSave={onSave} />
       <HomeSettings settings={settings} home={home} onSave={onSave} />
       {home.status.state === 'connected' && <VoiceSettings settings={settings} onSave={onSave} />}
       {home.status.state === 'connected' && home.lights.length > 0 && (
         <LightSettings settings={settings} home={home} onSave={onSave} />
       )}
+      <PhoneSettings />
     </dialog>
   )
 }
 
 type Part = Pick<Props, 'settings' | 'onSave'>
+
+function DisplaySettings({ settings, micMuted, onSave }: Part & Pick<Props, 'micMuted'>) {
+  const [name, setName] = useState(settings.name)
+  useEffect(() => setName(settings.name), [settings.name])
+  const rename = () => {
+    const next = name.trim()
+    if (next && next !== settings.name) void onSave({ name: next })
+    else setName(settings.name)
+  }
+  return (
+    <section>
+      <h2>This display</h2>
+      <label>
+        Name
+        <input
+          value={name}
+          maxLength={40}
+          onChange={(event) => setName(event.target.value)}
+          onBlur={rename}
+          onKeyDown={(event) => event.key === 'Enter' && rename()}
+        />
+      </label>
+      <Slider label="Brightness" min={10} value={settings.brightness} onChange={(brightness) => void onSave({ brightness })} />
+      <Slider label="Voice volume" min={0} value={settings.volume} onChange={(volume) => void onSave({ volume })} />
+      <Check checked={settings.dimAtNight} onChange={(dimAtNight) => onSave({ dimAtNight })}>
+        Dim after sunset
+      </Check>
+      <Check checked={micMuted} onChange={(muted) => window.dashboard.changeSystem({ micMuted: muted })}>
+        Mute the microphone
+      </Check>
+    </section>
+  )
+}
+
+/** Follows the finger right away, and saves a few times a second. */
+function Slider({ label, min, value, onChange }: { label: string; min: number; value: number; onChange: (value: number) => void }) {
+  const [draft, setDraft] = useState<number | null>(null)
+  const sent = useRef(0)
+  useEffect(() => {
+    if (draft === null) return
+    const timer = setTimeout(
+      () => {
+        sent.current = Date.now()
+        if (draft !== value) onChange(draft)
+        else setDraft(null)
+      },
+      Math.max(0, 150 - (Date.now() - sent.current))
+    )
+    return () => clearTimeout(timer)
+  }, [draft, value])
+  const shown = draft ?? value
+  return (
+    <label className="row slider">
+      <span>{label}</span>
+      <input
+        type="range"
+        min={min}
+        max={100}
+        value={shown}
+        style={{ '--at': (shown - min) / (100 - min) }}
+        onChange={(event) => setDraft(event.target.valueAsNumber)}
+      />
+      <output>{shown}%</output>
+    </label>
+  )
+}
 
 function WeatherSettings({ settings, onSave }: Part) {
   const [query, setQuery] = useState('')

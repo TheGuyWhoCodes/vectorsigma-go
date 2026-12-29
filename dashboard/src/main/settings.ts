@@ -1,16 +1,15 @@
 import { app, safeStorage } from 'electron'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Place, Settings, SettingsPatch, Units } from '../shared/types'
+import type { Settings, SettingsPatch } from '../shared/types'
+import type { StoredPhone } from './remote'
 
-interface Stored {
-  place: Place | null
-  units: Units
-  homeUrl: string
+interface Stored extends Omit<Settings, 'hasToken'> {
   /** The Home Assistant token, encrypted by the operating system, in base64. */
   token: string | null
-  pipeline: string | null
-  lights: string[] | null
+  /** Phones allowed to control this display, and whether they may right now. */
+  remote: { enabled: boolean; phones: StoredPhone[] }
+  switches: { micMuted: boolean; bluetooth: boolean }
 }
 
 const file = () => join(app.getPath('userData'), 'settings.json')
@@ -18,12 +17,18 @@ const file = () => join(app.getPath('userData'), 'settings.json')
 function defaults(): Stored {
   const fahrenheit = /-(US|BS|BZ|KY|PW)$/.test(app.getLocale()) || app.getLocaleCountryCode() === 'US'
   return {
+    name: 'Vector Sigma',
+    brightness: 100,
+    dimAtNight: false,
+    volume: 80,
     place: null,
     units: fahrenheit ? 'fahrenheit' : 'celsius',
     homeUrl: '',
     token: null,
     pipeline: null,
-    lights: null
+    lights: null,
+    remote: { enabled: false, phones: [] },
+    switches: { micMuted: false, bluetooth: false }
   }
 }
 
@@ -40,7 +45,7 @@ function load(): Stored {
 }
 
 export function getSettings(): Settings {
-  const { token, ...rest } = load()
+  const { token, remote: _remote, switches: _switches, ...rest } = load()
   return { ...rest, hasToken: token !== null }
 }
 
@@ -65,12 +70,25 @@ export function saveSettings({ token, homeUrl, ...patch }: SettingsPatch): Setti
     next.token = safeStorage.encryptString(token.trim()).toString('base64')
   }
 
+  write(next)
+  return getSettings()
+}
+
+export const getRemoteSettings = () => load().remote
+
+export const saveRemoteSettings = (patch: Partial<Stored['remote']>) =>
+  write({ ...load(), remote: { ...load().remote, ...patch } })
+
+export const getSwitches = () => load().switches
+
+export const saveSwitches = (switches: Stored['switches']) => write({ ...load(), switches })
+
+function write(next: Stored): void {
   // Write beside the file, then swap, so a crash can't leave half a file.
   mkdirSync(app.getPath('userData'), { recursive: true })
   writeFileSync(`${file()}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 })
   renameSync(`${file()}.tmp`, file())
   stored = next
-  return getSettings()
 }
 
 /** Accepts what people type, such as "homeassistant.local:8123". */

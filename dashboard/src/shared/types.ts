@@ -66,6 +66,13 @@ export type Units = 'fahrenheit' | 'celsius'
 
 /** What the screen may know. The access token never leaves the main process. */
 export interface Settings {
+  /** What this display is called. */
+  name: string
+  /** 10 to 100. */
+  brightness: number
+  dimAtNight: boolean
+  /** How loud spoken answers are, 0 to 100. */
+  volume: number
   place: Place | null
   units: Units
   homeUrl: string
@@ -77,6 +84,10 @@ export interface Settings {
 }
 
 export interface SettingsPatch {
+  name?: string
+  brightness?: number
+  dimAtNight?: boolean
+  volume?: number
   place?: Place | null
   units?: Units
   homeUrl?: string
@@ -99,6 +110,74 @@ export type VoiceEvent =
   | { type: 'done' }
   | { type: 'error'; message: string }
 
+/** Everything the phone can ask of the device itself. */
+export type SystemControl =
+  | 'backlight'
+  | 'volume'
+  | 'micMuted'
+  | 'screenOn'
+  | 'bluetooth'
+  | 'wifi'
+  | 'temperature'
+  | 'battery'
+  | 'updates'
+  | 'installUpdates'
+  | 'reboot'
+  | 'shutDown'
+
+/** Null when the device can't say. */
+export interface SystemReadings {
+  wifi: { network: string; signal: number } | null
+  /** Celsius. */
+  temperature: number | null
+  battery: { percent: number; charging: boolean } | null
+  /** Gigabytes. */
+  storage: { free: number; total: number } | null
+  /** How many are waiting. */
+  updates: number | null
+}
+
+export interface SystemState extends SystemReadings {
+  /** The ones that are only pretending on this device. */
+  simulated: SystemControl[]
+  micMuted: boolean
+  screenOn: boolean
+  bluetooth: boolean
+}
+
+export interface SystemPatch {
+  micMuted?: boolean
+  screenOn?: boolean
+  bluetooth?: boolean
+}
+
+/** What a paired phone sees. Documented in API.md. */
+export interface DeviceState {
+  device: { name: string; version: string; api: 1 }
+  settings: Settings
+  home: HomeState
+  weather: { state: WeatherState['state']; temperature?: number; code?: number }
+  system: SystemState
+}
+
+/** Where phones can reach this display. */
+export interface RemoteAddress {
+  url: string
+  /** Whether Tailscale forwards to it. Without that, only this computer can reach it. */
+  tailscale: 'ready' | 'not-forwarding' | 'missing'
+  /** What to run to start forwarding. */
+  command: string
+}
+
+export interface RemoteState {
+  enabled: boolean
+  problem: string | null
+  address: RemoteAddress | null
+  /** The open invitation, if there is one. */
+  pairing: { link: string; expiresAt: number } | null
+  phones: { id: string; name: string; pairedAt: number; connected: boolean }[]
+}
+
 export interface DashboardApi {
   getHome(): Promise<HomeState>
   onHome(listener: (home: HomeState) => void): () => void
@@ -110,7 +189,23 @@ export interface DashboardApi {
 
   getSettings(): Promise<Settings>
   saveSettings(patch: SettingsPatch): Promise<Settings>
+  onSettings(listener: (settings: Settings) => void): () => void
   getPipelines(): Promise<Pipeline[]>
+
+  getSystem(): Promise<SystemState>
+  onSystem(listener: (system: SystemState) => void): () => void
+  changeSystem(patch: SystemPatch): Promise<void>
+  /** The brightness wanted right now, with night dimming worked in. */
+  setBacklight(percent: number): void
+
+  getRemote(): Promise<RemoteState>
+  onRemote(listener: (remote: RemoteState) => void): () => void
+  setRemoteEnabled(enabled: boolean): Promise<void>
+  checkRemoteAddress(): Promise<void>
+  startPairing(): Promise<void>
+  stopPairing(): Promise<void>
+  removePhone(id: string): Promise<void>
+  onGoHome(listener: () => void): () => void
 
   startVoice(): Promise<void>
   sendAudio(chunk: ArrayBuffer): void

@@ -51,6 +51,18 @@ A view nobody touches for two minutes goes back home.
 
 The first time you tap the microphone, macOS asks for permission. While you run it from a terminal, macOS may list that terminal instead of this app, under System Settings, Privacy & Security, Microphone.
 
+## Control it from a phone
+
+The display has a small API for the phone app, and for anything else you trust, such as Hermes. It's off until you turn it on.
+
+1. In Settings, under Phone app, tick **Let paired phones control this display**.
+2. On this computer, run `tailscale serve --bg 8770`. It keeps working after a restart. The first time, Tailscale may ask you to turn on HTTPS for your network. If the command isn't found on a Mac, use the one that Settings shows.
+3. Press **Check again**, then **Pair a phone**, and scan the code.
+
+The API listens on this computer only, and Tailscale forwards to it, so nothing is open on your home network. Use `tailscale serve`, never `tailscale funnel`, which would put it on the public internet.
+
+[API.md](API.md) says how to talk to it. To stop forwarding, run `tailscale serve --bg 8770 off`.
+
 ## Lights that are only in Google Home
 
 Google's Home APIs work on Android and iOS only, so this app can't reach Google Home directly. It uses the lights in Home Assistant. For any that are missing, add the bulb's brand to Home Assistant, or share the light to it if it uses Matter. They keep working in Google Home too.
@@ -70,14 +82,41 @@ src/shared           Types that both sides use
 test                 Tests, and the pretend Home Assistant they run against
 ```
 
-`src/main/homeAssistant.ts` is the only file that knows how Home Assistant works. `src/main/demo.ts` stands in for it until you connect.
+`src/main/system.ts` is the device itself: backlight, volume, power and so on. `src/main/remote.ts` is the API for phones, and `src/main/patch.ts` checks what they send. `src/main/homeAssistant.ts` is the only file that knows how Home Assistant works. `src/main/demo.ts` stands in for it until you connect.
 
 **To add a view,** write a component in `views/` and add it to the `views` list in `App.tsx`. Start it with a `<header>` holding an `<h1>`, like the others. Swiping, the dots and the return home come with it.
+
+## System controls
+
+The API covers the backlight, volume, microphone mute, screen, Bluetooth, Wi-Fi, temperature, battery, storage, updates, reboot and shutdown. Until they've been tried on the Pixelbook, all but storage are pretend:
+
+- Readings are made up, and Bluetooth, updates, reboot and shutdown do nothing but remember or log it.
+- Brightness shades the picture, volume covers spoken answers, and turning the screen off paints it black. A touch wakes it.
+- Muting is safe to rely on in the dashboard, which won't listen while muted. Other programs still could.
+
+The API lists the pretend ones under `system.simulated`, so the phone app can say so.
+
+**To make one real,** add its function to `linux` in `src/main/system.ts`. It comes off the pretend list by itself, and nothing else has to change. Use `execFile` with fixed arguments, never a shell command built from what a phone sent.
+
+| Function | Where to start |
+|---|---|
+| `setBacklight` | `brightnessctl set 40%` |
+| `setVolume`, `setMicMuted` | `wpctl set-volume @DEFAULT_AUDIO_SINK@ 40%`, `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1` |
+| `setScreenOn` | Depends on the desktop: `wlopm`, `wlr-randr` or similar |
+| `setBluetooth` | `bluetoothctl power on` |
+| `readWifi` | `nmcli -t -f ACTIVE,SSID,SIGNAL device wifi` |
+| `readTemperature`, `readBattery` | `/sys/class/thermal`, `/sys/class/power_supply` |
+| `reboot`, `shutDown` | `systemctl reboot`, `systemctl poweroff` |
+| `readUpdates`, `installUpdates` | The distribution's package manager. Installing needs admin rights |
+
+None of these have been tried on the Pixelbook yet.
 
 ## Not here yet
 
 - **Widgets on the home screen.** The right side is open for them.
 - **Wake word.** You tap to talk for now. On the Pixelbook, Home Assistant's [Linux Voice Assistant](https://github.com/OHF-Voice/linux-voice-assistant) can listen in the background.
+- **The phone app itself.** The API is ready for it.
+- **Real system controls.** See below.
 - **Spotify, sent web pages and Google Cast.** These will open over the home screen and return to it.
 - **Saving the token on a Linux kiosk.** That needs a keyring service, which a bare install doesn't have.
 - **An on-screen keyboard.** The finished display has no keys, so set it up with a USB one until then.

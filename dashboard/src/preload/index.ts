@@ -20,7 +20,22 @@ const api: DashboardApi = {
 
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
+  onSettings: listen('settings'),
   getPipelines: () => ipcRenderer.invoke('home:pipelines'),
+
+  getSystem: () => ipcRenderer.invoke('system:get'),
+  onSystem: listen('system'),
+  changeSystem: (patch) => ipcRenderer.invoke('system:change', patch),
+  setBacklight: (percent) => ipcRenderer.send('system:backlight', percent),
+
+  getRemote: () => ipcRenderer.invoke('remote:get'),
+  onRemote: listen('remote'),
+  setRemoteEnabled: (enabled) => ipcRenderer.invoke('remote:enable', enabled),
+  checkRemoteAddress: () => ipcRenderer.invoke('remote:address'),
+  startPairing: () => ipcRenderer.invoke('remote:pair'),
+  stopPairing: () => ipcRenderer.invoke('remote:stop-pairing'),
+  removePhone: (id) => ipcRenderer.invoke('remote:remove', id),
+  onGoHome: listen('go-home'),
 
   startVoice: () => ipcRenderer.invoke('voice:start'),
   sendAudio: (chunk) => ipcRenderer.send('voice:audio', chunk),

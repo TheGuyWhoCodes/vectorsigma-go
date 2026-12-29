@@ -1,10 +1,21 @@
 import { app, BrowserWindow, ipcMain, session, systemPreferences, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Settings, SettingsPatch } from '../shared/types'
+import type { DeviceState, Settings, SettingsPatch, SystemPatch } from '../shared/types'
 import { DemoHome } from './demo'
 import { HomeAssistant, type HomeEvents, type HomeSource } from './homeAssistant'
-import { getSettings, getToken, saveSettings } from './settings'
+import { RemoteServer } from './remote'
+import {
+  getRemoteSettings,
+  getSettings,
+  getSwitches,
+  getToken,
+  saveRemoteSettings,
+  saveSettings,
+  saveSwitches
+} from './settings'
+import { System } from './system'
+import { findAddress } from './tailscale'
 import { searchPlaces, WeatherService } from './weather'
 
 const kiosk = process.argv.includes('--kiosk')
@@ -13,16 +24,82 @@ const pageUrl = devUrl ?? pathToFileURL(join(__dirname, '../renderer/index.html'
 
 let window: BrowserWindow | null = null
 let home: HomeSource
+let system: System
 
 const send = (channel: string, value: unknown) => {
   if (window && !window.isDestroyed()) window.webContents.send(channel, value)
 }
 
 const events: HomeEvents = {
-  onHome: (state) => send('home', state),
+  onHome: (state) => {
+    send('home', state)
+    remote.publish()
+  },
   onVoice: (event) => send('voice', event)
 }
-const weather = new WeatherService((state) => send('weather', state))
+const weather = new WeatherService((state) => {
+  send('weather', state)
+  remote.publish()
+})
+
+const remote = new RemoteServer({
+  getState: deviceState,
+  saveSettings: applySettings,
+  searchPlaces,
+  getPipelines: () => home.getPipelines(),
+  getPicture: takePicture,
+  goHome: () => send('go-home', null),
+  restart,
+  changeSystem: (patch) => system.change(patch),
+  runSystem: (action) => void system.run(action),
+  getRemoteSettings,
+  saveRemoteSettings,
+  findAddress,
+  onRemote: (state) => send('remote', state)
+})
+
+function deviceState(): DeviceState {
+  const settings = getSettings()
+  const { state } = weather
+  return {
+    device: { name: settings.name, version: app.getVersion(), api: 1 },
+    settings,
+    home: home.state,
+    weather: {
+      state: state.state,
+      ...(state.state === 'ready' ? { temperature: state.weather.temperature, code: state.weather.code } : {})
+    },
+    system: system.state
+  }
+}
+
+/** Saves settings from this screen or a phone, and puts them to work. */
+function applySettings(patch: SettingsPatch): Settings {
+  const before = getSettings()
+  const after = saveSettings(patch)
+  if (patch.token !== undefined || after.homeUrl !== before.homeUrl) connectHome(after)
+  if (patch.place !== undefined || after.units !== before.units) weather.configure(after.place, after.units)
+  if (after.volume !== before.volume) void system.setVolume(after.volume)
+  send('settings', after)
+  remote.publish()
+  return after
+}
+
+async function takePicture(): Promise<Buffer | null> {
+  if (!window || window.isDestroyed() || window.isMinimized() || !window.isVisible()) return null
+  // A covered window may never answer.
+  const late = new Promise<null>((resolve) => setTimeout(resolve, 3_000, null))
+  const picture = await Promise.race([window.webContents.capturePage(), late])
+  if (!picture || picture.isEmpty()) return null
+  return picture.resize({ width: Math.min(1200, picture.getSize().width) }).toJPEG(80)
+}
+
+function restart(): void {
+  // Vite's dev server would stop along with the app, so there, only the screen starts over.
+  if (devUrl) return window?.webContents.reload()
+  app.relaunch()
+  app.exit()
+}
 
 function connectHome({ homeUrl }: Settings): void {
   home?.stop()
@@ -55,15 +132,21 @@ function registerHandlers(): void {
   handle('weather:get', () => weather.state)
   handle('weather:places', (query: string) => searchPlaces(query))
   handle('settings:get', () => getSettings())
-  handle('settings:save', (patch: SettingsPatch) => {
-    const before = getSettings()
-    const after = saveSettings(patch)
-    if (patch.token !== undefined || after.homeUrl !== before.homeUrl) connectHome(after)
-    if (patch.place !== undefined || after.units !== before.units) weather.configure(after.place, after.units)
-    return after
-  })
+  handle('settings:save', applySettings)
+
+  handle('system:get', () => system.state)
+  handle('system:change', (patch: SystemPatch) => system.change(patch))
+  on('system:backlight', (percent: number) => void system.setBacklight(percent))
+
+  handle('remote:get', () => remote.state)
+  handle('remote:enable', (enabled: boolean) => remote.setEnabled(enabled))
+  handle('remote:address', () => remote.checkAddress())
+  handle('remote:pair', () => remote.startPairing())
+  handle('remote:stop-pairing', () => remote.stopPairing())
+  handle('remote:remove', (id: string) => remote.removePhone(id))
 
   handle('voice:start', async () => {
+    if (system.state.micMuted) throw new Error('The microphone is muted. Turn it back on in Settings or on your phone.')
     if (process.platform === 'darwin' && !(await systemPreferences.askForMediaAccess('microphone'))) {
       throw new Error(
         'macOS is blocking the microphone. Allow it in System Settings, under Privacy & Security, then Microphone.'
@@ -135,11 +218,24 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     const settings = getSettings()
+    system = new System({
+      switches: getSwitches(),
+      onSwitches: saveSwitches,
+      onChange: (state) => {
+        // Muting stops a conversation that's already listening.
+        if (state.micMuted) home.cancelVoice()
+        send('system', state)
+        remote.publish()
+      }
+    })
     lockDown()
     registerHandlers()
     connectHome(settings)
     weather.configure(settings.place, settings.units)
+    void system.start()
+    void system.setVolume(settings.volume)
     openWindow()
+    if (getRemoteSettings().enabled) void remote.start()
     app.on('activate', () => {
       if (!window) openWindow()
     })

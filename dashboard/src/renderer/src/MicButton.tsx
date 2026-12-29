@@ -3,13 +3,14 @@ import type { Voice } from './useVoice'
 
 interface Props {
   voice: Voice
+  muted: boolean
   level: RefObject<number>
   onStart: () => void
   onFinish: () => void
 }
 
 /** Always in the same corner, whatever else is on screen. */
-export function MicButton({ voice, level, onStart, onFinish }: Props) {
+export function MicButton({ voice, muted, level, onStart, onFinish }: Props) {
   const listening = voice.phase === 'listening'
   const button = useRef<HTMLButtonElement>(null)
 
@@ -31,9 +32,9 @@ export function MicButton({ voice, level, onStart, onFinish }: Props) {
     <button
       ref={button}
       type="button"
-      className="mic"
+      className={muted ? 'mic muted' : 'mic'}
       disabled={voice.phase === 'starting'}
-      aria-label={listening ? 'Finish talking' : 'Ask something'}
+      aria-label={listening ? 'Finish talking' : muted ? 'The microphone is muted' : 'Ask something'}
       onClick={listening ? onFinish : onStart}
     >
       <svg className="line-icon" viewBox="0 0 48 48" aria-hidden="true">
@@ -43,6 +44,7 @@ export function MicButton({ voice, level, onStart, onFinish }: Props) {
           <>
             <rect className="solid" x="18" y="6" width="12" height="22" rx="6" />
             <path d="M12 22v1a12 12 0 0 0 24 0v-1M24 35v7" />
+            {muted && <path className="slash" d="M8 6l32 36" />}
           </>
         )}
       </svg>

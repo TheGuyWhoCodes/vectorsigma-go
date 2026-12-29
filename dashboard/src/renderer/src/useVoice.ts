@@ -41,15 +41,22 @@ async function openMic(onLevel: (level: number) => void): Promise<Mic> {
 }
 
 /** One conversation at a time: listen, think, answer, then get out of the way. */
-export function useVoice() {
+export function useVoice(volume: number) {
   const [voice, setVoice] = useState<Voice>({ phase: 'idle' })
   /** 0 to 1. Read on each frame, so it isn't state. */
   const level = useRef(0)
   const mic = useRef<Mic | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
   const timer = useRef(0)
+  /** 0 to 100, as set for spoken answers. */
+  const loudness = useRef(volume)
   /** Counts conversations, so late results of an old one are ignored. */
   const run = useRef(0)
+
+  useEffect(() => {
+    loudness.current = volume
+    if (audio.current) audio.current.volume = volume / 100
+  }, [volume])
 
   const quiet = useCallback(() => {
     clearTimeout(timer.current)
@@ -134,6 +141,7 @@ export function useVoice() {
         case 'speech': {
           silence()
           const player = new Audio(event.url)
+          player.volume = loudness.current / 100
           audio.current = player
           const over = () => {
             if (audio.current !== player) return

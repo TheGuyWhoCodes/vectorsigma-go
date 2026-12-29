@@ -251,6 +251,8 @@ b, strong { font-weight: 600; }
 .mic .line-icon { width: 4.4rem; height: 4.4rem; }
 .mic:active { transform: scale(0.95); }
 .mic:disabled { opacity: 0.6; }
+.mic.muted { background: #dfe3e8; color: #26323f; }
+.mic .slash { stroke-width: 4.2; }
 .mic:focus-visible { outline-color: #fff; }
 
 .dots {
@@ -264,6 +266,10 @@ b, strong { font-weight: 600; }
 .dots button { width: 3.2rem; height: 4.6rem; display: grid; place-items: center; }
 .dots button::before { content: ''; width: 1rem; height: 1rem; border-radius: 1rem; background: #fff; opacity: 0.4; transition: width 0.2s, opacity 0.2s; }
 .dots button[aria-current]::before { width: 2.4rem; opacity: 1; }
+
+/* Dims the picture. The Pixelbook's own backlight can take over later. */
+.shade { position: fixed; inset: 0; background: #000; opacity: var(--shade, 0); pointer-events: none; transition: opacity 0.3s; }
+.shade.off { pointer-events: auto; cursor: none; }
 
 /* Settings */
 
@@ -284,6 +290,8 @@ b, strong { font-weight: 600; }
   font-size: 1.75rem;
   line-height: 1.4;
   user-select: text;
+  /* A dialog sits above the shade, so it dims itself. */
+  filter: brightness(calc(1 - var(--shade, 0)));
 }
 .settings::backdrop { background: rgb(0 6 18 / 0.5); }
 .settings header { display: flex; justify-content: space-between; align-items: center; }
@@ -293,7 +301,7 @@ b, strong { font-weight: 600; }
 .settings p, .settings label { color: var(--muted); }
 .settings label { display: block; margin-top: 1.2rem; }
 .settings .row { display: flex; gap: 1rem; align-items: center; margin-top: 1.2rem; }
-.settings input:not([type='checkbox']), .settings select {
+.settings input:not([type='checkbox'], [type='range']), .settings select {
   width: 100%;
   min-width: 0;
   height: 5rem;
@@ -305,7 +313,7 @@ b, strong { font-weight: 600; }
 }
 .settings ::placeholder { color: var(--muted); }
 .settings option { color: #fff; background: #1b2433; }
-.settings label > input:not([type='checkbox']) { margin-top: 0.4rem; }
+.settings label > input:not([type='checkbox'], [type='range']) { margin-top: 0.4rem; }
 .settings .row select { width: auto; flex: 1; }
 .settings button { flex: none; height: 5rem; padding: 0 2.2rem; border-radius: 2.5rem; background: #fff; color: #10233c; font-weight: 580; }
 .settings button:disabled { background: var(--soft); color: var(--muted); }
@@ -317,6 +325,38 @@ b, strong { font-weight: 600; }
 .settings .checks { columns: 2; }
 .settings .checks label { display: flex; gap: 1rem; align-items: center; min-height: 3.6rem; margin: 0; color: var(--text); }
 .settings .checks input { flex: none; width: 2rem; height: 2rem; margin: 0; accent-color: var(--lamp); }
+
+
+.settings .check { display: flex; gap: 1rem; align-items: center; min-height: 3.6rem; color: var(--text); }
+.settings .check input { flex: none; width: 2rem; height: 2rem; margin: 0; accent-color: var(--lamp); }
+.settings .slider span { width: 13rem; }
+.settings .slider input { appearance: none; flex: 1; min-width: 0; height: 4rem; background: none; cursor: pointer; }
+.settings .slider input::-webkit-slider-runnable-track {
+  height: 0.9rem;
+  border-radius: 1rem;
+  /* The fill ends under the middle of the handle. */
+  background: linear-gradient(90deg, var(--lamp) calc(1.3rem + (100% - 2.6rem) * var(--at)), var(--soft) 0);
+}
+.settings .slider input::-webkit-slider-thumb { appearance: none; width: 2.6rem; height: 2.6rem; margin-top: -0.85rem; border-radius: 50%; background: #fff; }
+.settings .slider output { width: 4.6rem; text-align: right; color: var(--text); }
+.settings .pair { display: block; margin-top: 1.4rem; }
+.settings code + .quiet { margin-top: 1.2rem; }
+.settings code {
+  display: block;
+  margin-top: 0.8rem;
+  padding: 1rem 1.4rem;
+  border-radius: 1.4rem;
+  background: rgb(0 0 0 / 0.24);
+  color: var(--text);
+  font: 500 1.45rem / 1.45 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.invitation { display: flex; gap: 2rem; align-items: flex-start; margin-top: 1.6rem; }
+.invitation svg { flex: none; width: 19rem; height: 19rem; padding: 1.6rem; border-radius: 1.8rem; background: #fff; }
+.settings .phones { display: grid; gap: 1.2rem; margin-top: 1.8rem; }
+.settings .phones li { display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
+.settings .phones strong { display: block; color: var(--text); }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
