@@ -35,12 +35,20 @@ const api: DashboardApi = {
   startPairing: () => ipcRenderer.invoke('remote:pair'),
   stopPairing: () => ipcRenderer.invoke('remote:stop-pairing'),
   removePhone: (id) => ipcRenderer.invoke('remote:remove', id),
-  onGoHome: listen('go-home'),
+
+  getTimers: () => ipcRenderer.invoke('timers:get'),
+  onTimers: listen('timers'),
+  startTimer: (seconds, label) => ipcRenderer.invoke('timers:start', seconds, label),
+  changeTimer: (id, patch) => ipcRenderer.invoke('timers:change', id, patch),
+  stopTimer: (id) => ipcRenderer.invoke('timers:stop', id),
+
+  onShow: listen('show'),
 
   startVoice: () => ipcRenderer.invoke('voice:start'),
   sendAudio: (chunk) => ipcRenderer.send('voice:audio', chunk),
   finishSpeaking: () => ipcRenderer.send('voice:finish'),
   cancelVoice: () => ipcRenderer.send('voice:cancel'),
+  askText: (text) => ipcRenderer.send('voice:text', text),
   onVoice: listen('voice')
 }
 

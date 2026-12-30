@@ -1,8 +1,15 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useRef, type FormEvent, type RefObject } from 'react'
 import type { Voice } from '../useVoice'
 
+interface Props {
+  voice: Voice
+  level: RefObject<number>
+  onAsk: (text: string) => void
+  onDismiss: () => void
+}
+
 /** A conversation. It takes the place of whatever view was open, then gives it back. */
-export function VoiceView({ voice, level, onDismiss }: { voice: Voice; level: RefObject<number>; onDismiss: () => void }) {
+export function VoiceView({ voice, level, onAsk, onDismiss }: Props) {
   // Keep the last words while the panel slides away.
   const kept = useRef(voice)
   if (voice.phase !== 'idle') kept.current = voice
@@ -11,7 +18,11 @@ export function VoiceView({ voice, level, onDismiss }: { voice: Voice; level: Re
   return (
     <section className="voice" aria-label="Voice" aria-live="polite" inert={voice.phase === 'idle'}>
       {'heard' in shown && shown.phase === 'answering' && shown.heard && <p className="heard">{shown.heard}</p>}
-      <p className={words(shown).length > 140 ? 'said long' : 'said'}>{words(shown)}</p>
+      {shown.phase === 'typing' ? (
+        <Typing open={voice.phase === 'typing'} onAsk={onAsk} />
+      ) : (
+        <p className={words(shown).length > 140 ? 'said long' : 'said'}>{words(shown)}</p>
+      )}
       <button type="button" className="soft" onClick={onDismiss}>
         {over ? 'Done' : 'Cancel'}
       </button>
@@ -20,9 +31,30 @@ export function VoiceView({ voice, level, onDismiss }: { voice: Voice; level: Re
   )
 }
 
+function Typing({ open, onAsk }: { open: boolean; onAsk: (text: string) => void }) {
+  const field = useRef<HTMLInputElement>(null)
+  // It stays while the panel slides away, so start afresh each time it opens.
+  useEffect(() => {
+    if (!open) return
+    field.current!.value = ''
+    field.current!.focus({ preventScroll: true })
+  }, [open])
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    const text = field.current!.value.trim()
+    if (text) onAsk(text)
+  }
+  return (
+    <form onSubmit={submit}>
+      <input ref={field} className="said" aria-label="Type what you'd say" placeholder="Type what you'd say" maxLength={500} />
+    </form>
+  )
+}
+
 function words(voice: Voice): string {
   switch (voice.phase) {
     case 'idle':
+    case 'typing':
       return ''
     case 'starting':
       return 'One moment'
@@ -51,6 +83,7 @@ function Ripple({ phase, level }: { phase: Voice['phase']; level: RefObject<numb
         starting: 0.04,
         listening: 0.08 + level.current * 0.92,
         thinking: 0.14,
+        typing: 0.04,
         answering: 0.42 + 0.18 * Math.sin(seconds * 3.1),
         error: 0
       }[phase]

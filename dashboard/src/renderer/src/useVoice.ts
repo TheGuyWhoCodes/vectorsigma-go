@@ -4,7 +4,7 @@ import { plainError } from './hooks'
 
 export type Voice =
   | { phase: 'idle' }
-  | { phase: 'starting' | 'listening' }
+  | { phase: 'starting' | 'listening' | 'typing' }
   | { phase: 'thinking'; heard: string }
   | { phase: 'answering'; heard: string; reply: string }
   | { phase: 'error'; message: string }
@@ -128,12 +128,29 @@ export function useVoice(volume: number) {
     }
   }, [])
 
+  /** For when talking won't do. */
+  const type = useCallback(() => {
+    dismiss()
+    setVoice({ phase: 'typing' })
+  }, [])
+
+  const ask = useCallback((text: string) => {
+    setVoice({ phase: 'thinking', heard: text })
+    window.dashboard.askText(text)
+  }, [])
+
   useEffect(() => {
     const stop = window.dashboard.onVoice((event: VoiceEvent) => {
       switch (event.type) {
         case 'heard':
           quiet()
           setVoice({ phase: 'thinking', heard: event.text })
+          break
+        case 'handled':
+          // It can be seen or heard already, so don't stay in the way.
+          if (event.text === null) return dismiss()
+          setVoice({ phase: 'answering', heard: '', reply: event.text })
+          leaveAfter(1_800)
           break
         case 'reply':
           setVoice((now) => ({ phase: 'answering', heard: 'heard' in now ? now.heard : '', reply: event.text }))
@@ -170,5 +187,5 @@ export function useVoice(volume: number) {
     }
   }, [])
 
-  return { voice, level, start, finish, dismiss }
+  return { voice, level, start, finish, dismiss, type, ask }
 }

@@ -203,6 +203,55 @@ b, strong { font-weight: 600; }
 .range { position: relative; height: 0.9rem; border-radius: 1rem; background: var(--soft); }
 .range span { position: absolute; inset-block: 0; min-width: 0.9rem; border-radius: 1rem; background: var(--lamp); }
 
+/* Timers. Like the lights, each one is a vessel, and time drains it. */
+
+.timer { position: relative; overflow: hidden; border-radius: 2.4rem; background: var(--soft); }
+.timer .drain { position: absolute; inset: 0; background: rgb(255 207 122 / 0.34); transform-origin: 0 0; transform: scaleX(var(--left)); }
+.timer.paused .drain { background: rgb(255 255 255 / 0.16); }
+.timer time { font-weight: 540; letter-spacing: -0.03em; line-height: 1; }
+
+time .digit { display: inline-block; width: 0.61em; text-align: center; }
+
+.home-timers { position: absolute; top: 12.6rem; right: var(--margin); display: grid; gap: 1.2rem; width: 33rem; opacity: calc(1 - var(--fold) * 3); }
+.home-timers .timer { display: flex; align-items: center; justify-content: space-between; gap: 1.6rem; height: 7.6rem; padding: 0 2.2rem; background: color-mix(in srgb, var(--panel) 62%, transparent); }
+.home-timers .timer:first-child { height: 13rem; align-items: flex-end; padding-bottom: 2rem; }
+.home-timers .timer > :not(.drain) { position: relative; }
+.home-timers .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 2.1rem; }
+.home-timers time { flex: none; font-size: 3.6rem; }
+.home-timers .timer:first-child time { font-size: 6rem; }
+.home-timers .more { padding-right: 2.2rem; text-align: right; font-size: 1.95rem; font-weight: 550; }
+
+.next-timer { position: absolute; left: var(--margin); top: 43.2rem; width: calc(var(--strip) - var(--margin) - 1rem); opacity: calc(var(--fold) * 3 - 2); }
+.next-timer .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.95rem; color: var(--muted); }
+.next-timer time { font-size: 3.4rem; font-weight: 540; letter-spacing: -0.03em; }
+
+.timers { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 13rem); align-content: start; gap: 1.6rem; padding: 0; list-style: none; }
+.timers.many { grid-template-columns: 1fr 1fr; }
+.timers .timer { display: flex; align-items: center; gap: 1.2rem; padding: 0 2rem 0 2.6rem; }
+.timers .timer > :not(.drain) { position: relative; }
+.timers .words { flex: 1; min-width: 0; }
+.timers .words p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.95rem; font-weight: 550; }
+.timers time { display: block; margin-top: 0.7rem; font-size: 5.4rem; }
+.timers.many time { font-size: 4.2rem; }
+.round { flex: none; display: grid; place-items: center; width: 5.6rem; height: 5.6rem; padding: 0; border-radius: 50%; }
+.presets { display: flex; align-items: center; gap: 1.2rem; margin-top: 2rem; }
+.presets p { margin-right: 1rem; font-size: 1.95rem; color: var(--muted); }
+.timers-empty { flex: 1; display: grid; align-content: center; gap: 1rem; font-size: 1.95rem; color: var(--muted); }
+.timers-empty strong { font-size: 4.6rem; font-weight: 540; letter-spacing: -0.03em; line-height: 1.1; color: var(--text); }
+
+/* When one is done, the whole display lights up, so it can be seen from across the room. */
+.timer-done { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 var(--margin) 6rem 9rem; background: var(--lamp); color: var(--ink); }
+.timer-done h1 { max-width: 100rem; font-size: 14rem; font-weight: 560; letter-spacing: -0.045em; line-height: 0.95; overflow-wrap: anywhere; }
+.timer-done h1.long { font-size: 9rem; }
+.timer-done p { margin-top: 2rem; font-size: 3rem; font-weight: 520; }
+.timer-done .choices { display: flex; gap: 1.6rem; margin-top: 4.6rem; }
+.timer-done button { height: 8.6rem; padding: 0 4.2rem; border-radius: 4.3rem; background: rgb(42 28 5 / 0.12); font-size: 2.8rem; font-weight: 580; }
+.timer-done button:first-child { background: var(--ink); color: #fff; }
+.timer-done button:active { opacity: 0.8; }
+.timer-done :focus-visible { outline-color: var(--ink); }
+.stage:has(.timer-done) .dots { visibility: hidden; }
+.stage:has(.timer-done) .mic { background: var(--ink); color: var(--lamp); }
+
 /* Voice */
 
 .voice {
@@ -228,6 +277,9 @@ b, strong { font-weight: 600; }
   line-height: 1.1;
   text-wrap: pretty;
 }
+.voice form { width: 100%; }
+input.said { width: 100%; padding: 0 0 0.12em; border: 0; border-bottom: 0.2rem solid rgb(255 255 255 / 0.4); background: none; outline: 0; }
+input.said::placeholder { color: rgb(255 255 255 / 0.5); }
 .said.long { font-size: 3.6rem; font-weight: 480; letter-spacing: -0.015em; line-height: 1.32; }
 .ripple { position: absolute; inset: auto 0 0; z-index: -1; width: 100%; height: 24rem; fill: var(--lamp); opacity: 0.9; }
 .views { isolation: isolate; }

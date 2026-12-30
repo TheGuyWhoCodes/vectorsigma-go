@@ -1,5 +1,5 @@
 import type { Connection } from 'home-assistant-js-websocket'
-import type { VoiceEvent } from '../shared/types'
+import type { Hearing, HearingEvents } from './conversation'
 
 export const SAMPLE_RATE = 16_000
 /** Keep at most five seconds of 16-bit audio while speech-to-text starts up. */
@@ -10,47 +10,99 @@ interface PipelineEvent {
   data: any
 }
 
-/** One question to an Assist pipeline: microphone in, spoken answer out. */
-export class VoiceRun {
-  conversationId: string | null = null
-  private handler: number | null = null
-  private listening = false
-  private finished = false
-  private closed = false
-  private waiting: Uint8Array[] = []
-  private waitingBytes = 0
+/** One run of an Assist pipeline, from any stage to any other. */
+export class PipelineRun {
+  closed = false
   private unsubscribe: (() => Promise<void>) | null = null
 
   constructor(
-    private readonly connection: Connection,
-    private readonly baseUrl: string,
-    private readonly emit: (event: VoiceEvent) => void
-  ) {}
+    readonly connection: Connection,
+    request: Record<string, unknown>,
+    private readonly events: {
+      onEvent(type: string, data: any): void
+      /** With a problem written for people, or null when all went well. Not called after cancel. */
+      onEnd(problem: string | null): void
+    }
+  ) {
+    void this.start(request)
+  }
 
-  async start(pipeline: string | null, conversationId: string | null): Promise<void> {
+  cancel(): void {
+    if (this.closed) return
+    this.closed = true
+    // Ending the subscription also stops the run on Home Assistant's side.
+    void this.unsubscribe?.().catch(() => {})
+  }
+
+  fail(problem: string): void {
+    this.end(problem)
+  }
+
+  private async start(request: Record<string, unknown>): Promise<void> {
     try {
       const unsubscribe = await this.connection.subscribeMessage<PipelineEvent>(
-        (event) => this.handle(event),
-        {
-          type: 'assist_pipeline/run',
-          start_stage: 'stt',
-          end_stage: 'tts',
-          input: { sample_rate: SAMPLE_RATE },
-          ...(pipeline ? { pipeline } : {}),
-          ...(conversationId ? { conversation_id: conversationId } : {})
+        ({ type, data }) => {
+          if (this.closed) return
+          if (type === 'error') this.end(explain(data.code, data.message))
+          else if (type === 'run-end') this.end(null)
+          else this.events.onEvent(type, data)
         },
+        { type: 'assist_pipeline/run', ...request },
         // Replaying a half-heard question after a reconnect would be wrong.
         { resubscribe: false }
       )
       if (this.closed) void unsubscribe().catch(() => {})
       else this.unsubscribe = unsubscribe
     } catch (error) {
-      this.fail(explain((error as { code?: string })?.code, (error as Error)?.message))
+      this.end(explain((error as { code?: string })?.code, (error as Error)?.message))
     }
   }
 
+  private end(problem: string | null): void {
+    if (this.closed) return
+    this.cancel()
+    this.events.onEnd(problem)
+  }
+}
+
+/** Microphone audio in, text out, using the pipeline's speech-to-text and nothing else. */
+export class HomeHearing implements Hearing {
+  private readonly run: PipelineRun
+  private handler: number | null = null
+  private listening = false
+  private finished = false
+  private waiting: Uint8Array[] = []
+  private waitingBytes = 0
+
+  constructor(
+    begin: (request: Record<string, unknown>, events: ConstructorParameters<typeof PipelineRun>[2]) => PipelineRun,
+    events: HearingEvents
+  ) {
+    let text = ''
+    this.run = begin(
+      { start_stage: 'stt', end_stage: 'stt', input: { sample_rate: SAMPLE_RATE } },
+      {
+        onEvent: (type, data) => {
+          if (type === 'run-start') this.handler = data.runner_data?.stt_binary_handler_id ?? null
+          else if (type === 'stt-start') {
+            this.listening = true
+            events.onReady()
+            for (const bytes of this.waiting) this.write(bytes)
+            this.waiting = []
+            if (this.finished) this.write(new Uint8Array())
+          } else if (type === 'stt-end') {
+            this.listening = false
+            this.finished = true
+            text = String(data.stt_output?.text ?? '').trim()
+          }
+        },
+        onEnd: (problem) => (text ? events.onText(text) : events.onError(problem ?? explain('stt-no-text-recognized', '')))
+      }
+    )
+  }
+
   send(chunk: ArrayBuffer): void {
-    if (this.closed || this.finished) return
+    if (this.finished) return
     const bytes = new Uint8Array(chunk)
     if (this.listening) return this.write(bytes)
     if (this.waitingBytes + bytes.length > MAX_WAITING_BYTES) return
@@ -58,79 +110,26 @@ export class VoiceRun {
     this.waitingBytes += bytes.length
   }
 
-  /** Tells Home Assistant that the person has stopped talking. */
   finish(): void {
-    if (this.closed || this.finished) return
+    if (this.finished) return
     this.finished = true
     if (this.listening) this.write(new Uint8Array())
   }
 
   cancel(): void {
-    this.close()
-  }
-
-  fail(message: string): void {
-    if (this.closed) return
-    this.close()
-    this.emit({ type: 'error', message })
-  }
-
-  private handle({ type, data }: PipelineEvent): void {
-    if (this.closed) return
-    switch (type) {
-      case 'run-start':
-        this.handler = data.runner_data?.stt_binary_handler_id ?? null
-        break
-      case 'stt-start':
-        this.listening = true
-        this.emit({ type: 'ready' })
-        for (const bytes of this.waiting) this.write(bytes)
-        this.waiting = []
-        if (this.finished) this.write(new Uint8Array())
-        break
-      case 'stt-end':
-        this.listening = false
-        this.finished = true
-        this.emit({ type: 'heard', text: String(data.stt_output?.text ?? '').trim() })
-        break
-      case 'intent-end': {
-        const output = data.intent_output
-        this.conversationId = output?.conversation_id ?? null
-        const text = output?.response?.speech?.plain?.speech
-        if (text) this.emit({ type: 'reply', text: String(text) })
-        break
-      }
-      case 'tts-end': {
-        const url = data.tts_output?.url
-        if (url) this.emit({ type: 'speech', url: new URL(url, this.baseUrl).href })
-        break
-      }
-      case 'error':
-        this.fail(explain(data.code, data.message))
-        break
-      case 'run-end':
-        this.close()
-        this.emit({ type: 'done' })
-        break
-    }
+    this.finished = true
+    this.waiting = []
+    this.run.cancel()
   }
 
   /** Audio frames start with one byte that says which run they belong to. */
   private write(bytes: Uint8Array): void {
-    const socket = this.connection.socket
+    const { socket } = this.run.connection
     if (this.handler === null || !socket || socket.readyState !== 1) return
     const frame = new Uint8Array(bytes.length + 1)
     frame[0] = this.handler
     frame.set(bytes, 1)
     socket.send(frame)
-  }
-
-  private close(): void {
-    if (this.closed) return
-    this.closed = true
-    this.waiting = []
-    // Ending the subscription also stops the run on Home Assistant's side.
-    void this.unsubscribe?.().catch(() => {})
   }
 }
 

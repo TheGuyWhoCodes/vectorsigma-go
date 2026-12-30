@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer, type WebSocket } from 'ws'
 
-type Mode = 'answers' | 'hears-nothing' | 'hangs'
+type Mode = 'answers' | 'hears-nothing' | 'hangs' | 'has-no-voice'
 
 /** Just enough of Home Assistant to test against: auth, lights and one voice pipeline. */
 export async function startFakeHomeAssistant({ token = 'good-token', port = 0 } = {}) {
@@ -21,6 +21,8 @@ export async function startFakeHomeAssistant({ token = 'good-token', port = 0 } 
     wrongHandler: 0,
     logins: 0,
     mode: 'answers' as Mode,
+    /** What the pretend speech-to-text hears. */
+    says: ' How long do I boil an egg?',
     /** How much audio makes the pretend speech-to-text decide that the person is done. */
     enough: 64_000,
     url: '',
@@ -64,17 +66,24 @@ export async function startFakeHomeAssistant({ token = 'good-token', port = 0 } 
         event(id, 'error', { code: 'stt-no-text-recognized', message: 'No text recognized' })
         return event(id, 'run-end')
       }
+      event(id, 'stt-end', { stt_output: { text: server.says } })
+      event(id, 'run-end')
+    }
+
+    const reply = async (id: number, start: string) => {
       const pause = () => new Promise((done) => setTimeout(done, 40))
-      event(id, 'stt-end', { stt_output: { text: ' How long do I boil an egg?' } })
       await pause()
-      event(id, 'intent-end', {
-        intent_output: {
-          conversation_id: 'conversation-1',
-          response: { speech: { plain: { speech: 'Seven minutes for a jammy yolk, ten for firm.' } } }
-        }
-      })
-      await pause()
-      event(id, 'tts-end', { tts_output: { url: '/api/tts_proxy/egg.wav', mime_type: 'audio/wav' } })
+      if (start === 'intent') {
+        event(id, 'intent-end', {
+          intent_output: {
+            conversation_id: 'conversation-1',
+            response: { speech: { plain: { speech: 'Seven minutes for a jammy yolk, ten for firm.' } } }
+          }
+        })
+        await pause()
+      }
+      if (server.mode === 'has-no-voice') event(id, 'error', { code: 'tts-failed', message: 'Unexpected error' })
+      else event(id, 'tts-end', { tts_output: { url: `/api/tts_proxy/${start}.wav`, mime_type: 'audio/wav' } })
       event(id, 'run-end')
     }
 
@@ -119,8 +128,13 @@ export async function startFakeHomeAssistant({ token = 'good-token', port = 0 } 
           break
         case 'assist_pipeline/run':
           server.runs.push(message)
-          run = { id, heard: 0, over: false }
           result()
+          if (message.start_stage !== 'stt') {
+            event(id, 'run-start', { pipeline: message.pipeline ?? 'p1', runner_data: { stt_binary_handler_id: null, timeout: 300 } })
+            if (server.mode !== 'hangs') void reply(id, message.start_stage)
+            break
+          }
+          run = { id, heard: 0, over: false }
           event(id, 'run-start', { pipeline: message.pipeline ?? 'p1', runner_data: { stt_binary_handler_id: 7, timeout: 300 } })
           setTimeout(() => event(id, 'stt-start', { engine: 'stt.fake' }), 60)
           break

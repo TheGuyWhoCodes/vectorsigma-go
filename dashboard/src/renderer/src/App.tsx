@@ -6,10 +6,13 @@ import { useDeck } from './deck'
 import { useLive, useNow } from './hooks'
 import { GearIcon } from './icons'
 import { MicButton } from './MicButton'
+import { useRing } from './ring'
 import { SettingsSheet } from './SettingsSheet'
 import { currentSpan, phaseAt, skyFor } from './sky'
+import { HomeTimers, NextTimer, TimerDone } from './Timers'
 import { useVoice } from './useVoice'
 import { LIGHTS_PER_VIEW, LightsView } from './views/LightsView'
+import { TimersView } from './views/TimersView'
 import { VoiceView } from './views/VoiceView'
 import { WeatherView } from './views/WeatherView'
 
@@ -28,13 +31,16 @@ export function App() {
   const home = useLive(window.dashboard.getHome, window.dashboard.onHome)
   const weather = useLive(window.dashboard.getWeather, window.dashboard.onWeather)
   const system = useLive(window.dashboard.getSystem, window.dashboard.onSystem)
+  const timers = useLive(window.dashboard.getTimers, window.dashboard.onTimers)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const { voice, level, start, finish, dismiss } = useVoice(
-    // Once the system has a real volume, answers play at full and it does the rest.
-    system?.simulated.includes('volume') === false ? 100 : (settings?.volume ?? 100)
-  )
+  // Once the system has a real volume, everything plays at full and it does the rest.
+  const ownVolume = system?.simulated.includes('volume') === false ? null : (settings?.volume ?? 100)
+  const { voice, level, start, finish, dismiss, type, ask } = useVoice(ownVolume ?? 100)
   const talking = voice.phase !== 'idle'
+  const ringing = timers?.ringing ?? false
+  // Hold the noise while someone is talking to the display, most likely to say "stop".
+  useRing(ringing && !talking, ownVolume)
 
   useEffect(() => {
     void window.dashboard.getSettings().then(setSettings)
@@ -81,17 +87,31 @@ export function App() {
     }
   }
 
+  if (timers) {
+    views.push({ id: 'timers', title: 'Timers', content: <TimersView timers={timers.timers} /> })
+  }
+
   const stage = useRef<HTMLElement>(null)
   const { page, go, handlers } = useDeck(stage, views.length, talking)
 
+  const show = (view: string) => go(view === 'home' ? 0 : Math.max(0, views.findIndex(({ id }) => id.startsWith(view)) + 1))
+  const latestShow = useRef(show)
+  latestShow.current = show
   useEffect(
     () =>
-      window.dashboard.onGoHome(() => {
+      window.dashboard.onShow((view) => {
         setSettingsOpen(false)
-        go(0)
+        latestShow.current(view)
       }),
     []
   )
+
+  // A timer that goes off comes before whatever was on screen.
+  useEffect(() => {
+    if (!ringing) return
+    setSettingsOpen(false)
+    if (voice.phase !== 'listening' && voice.phase !== 'thinking') dismiss()
+  }, [ringing])
 
   useEffect(() => {
     if (page === 0 || settingsOpen || talking) return
@@ -112,6 +132,11 @@ export function App() {
   useEffect(() => {
     if (settingsOpen) return
     const onKey = (event: KeyboardEvent) => {
+      const answered = voice.phase === 'answering' || voice.phase === 'error'
+      if (event.key === '/' && (!talking || answered)) {
+        event.preventDefault()
+        return type()
+      }
       if (talking) return void (event.key === 'Escape' && dismiss())
       if (event.key === 'ArrowRight') go(page + 1)
       else if (event.key === 'ArrowLeft') go(page - 1)
@@ -119,7 +144,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [page, settingsOpen, talking])
+  }, [page, settingsOpen, voice.phase])
 
   const save = async (patch: SettingsPatch) => {
     // Show the choice at once, so a control never snaps back while it's being saved.
@@ -170,10 +195,13 @@ export function App() {
               onHome={() => (talking ? dismiss() : go(0))}
               onWeather={() => {
                 if (talking) return
-                if (forecast) go(views.findIndex(({ id }) => id === 'weather') + 1)
+                if (forecast) show('weather')
                 else setSettingsOpen(true)
               }}
             />
+
+            {timers && <HomeTimers timers={timers.timers} inert={folded} onOpen={() => show('timers')} />}
+            {timers && <NextTimer timers={timers.timers} inert={!folded || talking} onOpen={() => show('timers')} />}
 
             <div className="views">
               <div className="track">
@@ -183,9 +211,10 @@ export function App() {
                   </section>
                 ))}
               </div>
-              <VoiceView voice={voice} level={level} onDismiss={dismiss} />
+              <VoiceView voice={voice} level={level} onAsk={ask} onDismiss={dismiss} />
             </div>
 
+            {timers && !talking && <TimerDone timers={timers.timers} />}
             <MicButton voice={voice} muted={micMuted} level={level} onStart={() => void start()} onFinish={finish} />
             <nav className="dots" aria-label="Views" inert={talking}>
               {['Home', ...views.map(({ title }) => title)].map((title, i) => (

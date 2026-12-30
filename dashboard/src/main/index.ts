@@ -1,21 +1,26 @@
-import { app, BrowserWindow, ipcMain, session, systemPreferences, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, powerSaveBlocker, session, systemPreferences, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { DeviceState, Settings, SettingsPatch, SystemPatch } from '../shared/types'
+import type { DeviceState, Settings, SettingsPatch, SystemPatch, TimerPatch, TimersState } from '../shared/types'
+import { Conversation } from './conversation'
 import { DemoHome } from './demo'
+import { Display } from './display'
 import { HomeAssistant, type HomeEvents, type HomeSource } from './homeAssistant'
 import { RemoteServer } from './remote'
 import {
   getRemoteSettings,
   getSettings,
   getSwitches,
+  getTimers,
   getToken,
   saveRemoteSettings,
   saveSettings,
-  saveSwitches
+  saveSwitches,
+  saveTimers
 } from './settings'
 import { System } from './system'
 import { findAddress } from './tailscale'
+import { Timers } from './timers'
 import { searchPlaces, WeatherService } from './weather'
 
 const kiosk = process.argv.includes('--kiosk')
@@ -25,6 +30,8 @@ const pageUrl = devUrl ?? pathToFileURL(join(__dirname, '../renderer/index.html'
 let window: BrowserWindow | null = null
 let home: HomeSource
 let system: System
+let timers: Timers
+let display: Display
 
 const send = (channel: string, value: unknown) => {
   if (window && !window.isDestroyed()) window.webContents.send(channel, value)
@@ -34,9 +41,14 @@ const events: HomeEvents = {
   onHome: (state) => {
     send('home', state)
     remote.publish()
-  },
-  onVoice: (event) => send('voice', event)
+  }
 }
+const conversation = new Conversation({
+  home: () => home,
+  pipeline: () => getSettings().pipeline,
+  command: (text) => display.handle(text),
+  emit: (event) => send('voice', event)
+})
 const weather = new WeatherService((state) => {
   send('weather', state)
   remote.publish()
@@ -48,10 +60,13 @@ const remote = new RemoteServer({
   searchPlaces,
   getPipelines: () => home.getPipelines(),
   getPicture: takePicture,
-  goHome: () => send('go-home', null),
+  goHome: () => send('show', 'home'),
   restart,
   changeSystem: (patch) => system.change(patch),
   runSystem: (action) => void system.run(action),
+  startTimer: (seconds, label) => void timers.start(seconds, label),
+  changeTimer: (id, patch) => timers.change(id, patch),
+  stopTimer: (id) => timers.stop(id),
   getRemoteSettings,
   saveRemoteSettings,
   findAddress,
@@ -69,7 +84,8 @@ function deviceState(): DeviceState {
       state: state.state,
       ...(state.state === 'ready' ? { temperature: state.weather.temperature, code: state.weather.code } : {})
     },
-    system: system.state
+    system: system.state,
+    timers: timers.state.timers
   }
 }
 
@@ -79,10 +95,41 @@ function applySettings(patch: SettingsPatch): Settings {
   const after = saveSettings(patch)
   if (patch.token !== undefined || after.homeUrl !== before.homeUrl) connectHome(after)
   if (patch.place !== undefined || after.units !== before.units) weather.configure(after.place, after.units)
-  if (after.volume !== before.volume) void system.setVolume(after.volume)
+  if (after.volume !== before.volume) setLoudness()
   send('settings', after)
   remote.publish()
   return after
+}
+
+/** A timer that can't be heard is no use, so it never rings quieter than this. */
+const QUIETEST_RING = 30
+
+function setLoudness(): void {
+  const { volume } = getSettings()
+  void system.setVolume(timers.state.ringing ? Math.max(QUIETEST_RING, volume) : volume)
+}
+
+let ringing = false
+let awake: number | null = null
+
+function onTimers(state: TimersState): void {
+  // Don't let this computer doze off with something in the oven.
+  const running = state.timers.some((timer) => timer.state === 'running')
+  if (running && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension')
+  if (!running && awake !== null) {
+    powerSaveBlocker.stop(awake)
+    awake = null
+  }
+  if (state.ringing && !ringing) {
+    if (!system.state.screenOn) void system.change({ screenOn: true }).catch(() => {})
+    if (!window) openWindow()
+  }
+  if (state.ringing !== ringing) {
+    ringing = state.ringing
+    setLoudness()
+  }
+  send('timers', state)
+  remote.publish()
 }
 
 async function takePicture(): Promise<Buffer | null> {
@@ -152,11 +199,17 @@ function registerHandlers(): void {
         'macOS is blocking the microphone. Allow it in System Settings, under Privacy & Security, then Microphone.'
       )
     }
-    await home.startVoice(getSettings().pipeline)
+    conversation.start()
   })
-  on('voice:audio', (chunk: ArrayBuffer) => home.sendAudio(chunk))
-  on('voice:finish', () => home.finishSpeaking())
-  on('voice:cancel', () => home.cancelVoice())
+  on('voice:audio', (chunk: ArrayBuffer) => conversation.send(chunk))
+  on('voice:finish', () => conversation.finish())
+  on('voice:cancel', () => conversation.cancel())
+  on('voice:text', (text: string) => conversation.ask(text.trim().slice(0, 500)))
+
+  handle('timers:get', () => timers.state)
+  handle('timers:start', (seconds: number, label?: string) => void timers.start(seconds, label))
+  handle('timers:change', (id: string, patch: TimerPatch) => void timers.change(id, patch))
+  handle('timers:stop', (id: string) => void timers.stop(id))
 }
 
 function lockDown(): void {
@@ -200,7 +253,7 @@ function openWindow(): void {
   window.once('ready-to-show', () => window?.show())
   window.on('closed', () => {
     window = null
-    home.cancelVoice()
+    conversation.cancel()
   })
   void window.loadURL(pageUrl)
 }
@@ -223,18 +276,28 @@ if (!app.requestSingleInstanceLock()) {
       onSwitches: saveSwitches,
       onChange: (state) => {
         // Muting stops a conversation that's already listening.
-        if (state.micMuted) home.cancelVoice()
+        if (state.micMuted) conversation.cancel()
         send('system', state)
         remote.publish()
       }
+    })
+    timers = new Timers(getTimers(), { onSave: saveTimers, onChange: onTimers })
+    display = new Display({
+      getSettings,
+      saveSettings: applySettings,
+      changeSystem: (patch) => system.change(patch),
+      show: (view) => send('show', view),
+      weather: () => weather.state.state,
+      timers
     })
     lockDown()
     registerHandlers()
     connectHome(settings)
     weather.configure(settings.place, settings.units)
     void system.start()
-    void system.setVolume(settings.volume)
+    setLoudness()
     openWindow()
+    timers.begin()
     if (getRemoteSettings().enabled) void remote.start()
     app.on('activate', () => {
       if (!window) openWindow()

@@ -9,7 +9,8 @@ import {
   type HassEntity
 } from 'home-assistant-js-websocket'
 import type { HomeState, HomeStatus, Light, Pipeline, VoiceEvent } from '../shared/types'
-import { VoiceRun } from './voice'
+import type { Hearing, HearingEvents } from './conversation'
+import { HomeHearing, PipelineRun } from './voice'
 
 const RETRY_MS = 5_000
 
@@ -17,16 +18,16 @@ export interface HomeSource {
   readonly state: HomeState
   setLight(id: string, change: { on: boolean; brightness?: number }): Promise<void>
   getPipelines(): Promise<Pipeline[]>
-  startVoice(pipeline: string | null): Promise<void>
-  sendAudio(chunk: ArrayBuffer): void
-  finishSpeaking(): void
-  cancelVoice(): void
+  listen(pipeline: string | null, events: HearingEvents): Hearing
+  /** Answers with a reply, perhaps speech, and then done or an error. Returns how to stop it. */
+  ask(text: string, pipeline: string | null, emit: (event: VoiceEvent) => void): () => void
+  /** The address of a recording of these words, or null when there's no voice to say them. */
+  speak(text: string, pipeline: string | null): Promise<string | null>
   stop(): void
 }
 
 export interface HomeEvents {
   onHome(state: HomeState): void
-  onVoice(event: VoiceEvent): void
 }
 
 /** The only file that knows how Home Assistant works. */
@@ -35,7 +36,7 @@ export class HomeAssistant implements HomeSource {
   private connection: Connection | null = null
   private retry: NodeJS.Timeout | undefined
   private stopped = false
-  private voice: VoiceRun | null = null
+  private readonly runs = new Set<PipelineRun>()
   /** Lets a follow-up question refer to the last one. */
   private conversation: { id: string; at: number } | null = null
 
@@ -50,7 +51,7 @@ export class HomeAssistant implements HomeSource {
   stop(): void {
     this.stopped = true
     clearTimeout(this.retry)
-    this.cancelVoice()
+    this.failRuns('The connection to Home Assistant changed. Try again.')
     this.connection?.close()
     this.connection = null
   }
@@ -68,32 +69,81 @@ export class HomeAssistant implements HomeSource {
     return pipelines.map(({ id, name }) => ({ id, name }))
   }
 
-  async startVoice(pipeline: string | null): Promise<void> {
-    this.cancelVoice()
+  listen(pipeline: string | null, events: HearingEvents): Hearing {
+    this.live()
+    return new HomeHearing((request, runEvents) => this.run(pipeline, request, runEvents), events)
+  }
+
+  ask(text: string, pipeline: string | null, emit: (event: VoiceEvent) => void): () => void {
     const recent = this.conversation && Date.now() - this.conversation.at < 2 * 60_000
-    const run = new VoiceRun(this.live(), this.url, (event) => {
-      if (this.voice !== run) return
-      if (event.type === 'done' || event.type === 'error') {
-        this.voice = null
-        this.conversation = run.conversationId ? { id: run.conversationId, at: Date.now() } : null
+    let replied = false
+    const run = this.run(
+      pipeline,
+      {
+        start_stage: 'intent',
+        end_stage: 'tts',
+        input: { text },
+        ...(recent ? { conversation_id: this.conversation!.id } : {})
+      },
+      {
+        onEvent: (type, data) => {
+          if (type === 'intent-end') {
+            const { conversation_id: id, response } = data.intent_output ?? {}
+            this.conversation = id ? { id, at: Date.now() } : null
+            const reply = response?.speech?.plain?.speech
+            replied = !!reply
+            if (reply) emit({ type: 'reply', text: String(reply) })
+          } else if (type === 'tts-end' && data.tts_output?.url) {
+            emit({ type: 'speech', url: this.absolute(data.tts_output.url) })
+          }
+        },
+        onEnd: (problem) => {
+          // An answer that can be read beats an error about not hearing it.
+          if (problem && replied) console.error(problem)
+          emit(problem && !replied ? { type: 'error', message: problem } : { type: 'done' })
+        }
       }
-      this.events.onVoice(event)
+    )
+    return () => run.cancel()
+  }
+
+  speak(text: string, pipeline: string | null): Promise<string | null> {
+    return new Promise((resolve) => {
+      this.run(
+        pipeline,
+        { start_stage: 'tts', end_stage: 'tts', input: { text } },
+        {
+          onEvent: (type, data) => {
+            if (type === 'tts-end' && data.tts_output?.url) resolve(this.absolute(data.tts_output.url))
+          },
+          onEnd: () => resolve(null)
+        }
+      )
     })
-    this.voice = run
-    await run.start(pipeline, recent ? this.conversation!.id : null)
   }
 
-  sendAudio(chunk: ArrayBuffer): void {
-    this.voice?.send(chunk)
+  private absolute(url: string): string {
+    return new URL(url, this.url).href
   }
 
-  finishSpeaking(): void {
-    this.voice?.finish()
+  private run(
+    pipeline: string | null,
+    request: Record<string, unknown>,
+    events: ConstructorParameters<typeof PipelineRun>[2]
+  ): PipelineRun {
+    for (const old of this.runs) if (old.closed) this.runs.delete(old)
+    const run = new PipelineRun(
+      this.live(),
+      { ...request, ...(pipeline ? { pipeline } : {}) },
+      events
+    )
+    this.runs.add(run)
+    return run
   }
 
-  cancelVoice(): void {
-    this.voice?.cancel()
-    this.voice = null
+  private failRuns(problem: string): void {
+    for (const run of this.runs) run.fail(problem)
+    this.runs.clear()
   }
 
   private live(): Connection {
@@ -115,7 +165,7 @@ export class HomeAssistant implements HomeSource {
       connection.addEventListener('ready', () => this.update({ state: 'connected' }))
       connection.addEventListener('disconnected', () => {
         if (this.stopped) return
-        this.voice?.fail('The connection to Home Assistant dropped.')
+        this.failRuns('The connection to Home Assistant dropped.')
         this.update({ state: 'connecting' })
       })
       connection.addEventListener('reconnect-error', () => this.update(REJECTED))

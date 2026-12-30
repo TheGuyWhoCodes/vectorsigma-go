@@ -3,8 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
-import type { DeviceState, Pipeline, Place, RemoteAddress, RemoteState, SettingsPatch, SystemPatch } from '../shared/types'
-import { BadRequest, readPatch, readSystemPatch } from './patch'
+import type { DeviceState, Pipeline, Place, RemoteAddress, RemoteState, SettingsPatch, SystemPatch, TimerPatch } from '../shared/types'
+import { BadRequest, readNewTimer, readPatch, readSystemPatch, readTimerPatch } from './patch'
 import type { SystemAction } from './system'
 
 export const REMOTE_PORT = 8770
@@ -39,6 +39,10 @@ export interface RemoteHost {
   restart(): void
   changeSystem(patch: SystemPatch): Promise<void>
   runSystem(action: SystemAction): void
+  startTimer(seconds: number, label: string | null): void
+  /** False when there's no such timer. */
+  changeTimer(id: string, patch: TimerPatch): boolean
+  stopTimer(id: string): boolean
 
   getRemoteSettings(): { enabled: boolean; phones: StoredPhone[] }
   saveRemoteSettings(patch: { enabled?: boolean; phones?: StoredPhone[] }): void
@@ -225,7 +229,20 @@ export class RemoteServer {
         return reply(202, { simulated: this.host.getState().system.simulated.includes(action) })
       }
 
+      const timer = /^\/v1\/timers\/([\w-]{1,60})$/.exec(url.pathname)?.[1]
+      if (timer && (request.method === 'PATCH' || request.method === 'DELETE')) {
+        const patch = request.method === 'PATCH' ? readTimerPatch(await readJson(request)) : null
+        const found = await refusing(() => (patch ? this.host.changeTimer(timer, patch) : this.host.stopTimer(timer)))
+        if (!found) throw new HttpError(404, 'That timer is gone.')
+        return reply(200, this.host.getState())
+      }
+
       switch (route) {
+        case 'POST /v1/timers': {
+          const { seconds, label } = readNewTimer(await readJson(request))
+          await refusing(() => this.host.startTimer(seconds, label ?? null))
+          return reply(201, this.host.getState())
+        }
         case 'GET /v1/state':
           return reply(200, this.host.getState())
         case 'PATCH /v1/settings':
@@ -321,12 +338,15 @@ export class RemoteServer {
   }
 }
 
+/** Runs something that can refuse, such as one timer too many. */
+const refusing = <T>(work: () => T): Promise<T> => trying(async () => work(), 409)
+
 /** Runs something whose errors are already written for people. */
-async function trying<T>(work: () => Promise<T>): Promise<T> {
+async function trying<T>(work: () => Promise<T>, status = 502): Promise<T> {
   try {
     return await work()
   } catch (error) {
-    throw new HttpError(502, error instanceof Error ? error.message : "That didn't work. Try again.")
+    throw new HttpError(status, error instanceof Error ? error.message : "That didn't work. Try again.")
   }
 }
 

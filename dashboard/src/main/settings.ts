@@ -1,7 +1,7 @@
 import { app, safeStorage } from 'electron'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Settings, SettingsPatch } from '../shared/types'
+import type { Settings, SettingsPatch, Timer } from '../shared/types'
 import type { StoredPhone } from './remote'
 
 interface Stored extends Omit<Settings, 'hasToken'> {
@@ -10,6 +10,7 @@ interface Stored extends Omit<Settings, 'hasToken'> {
   /** Phones allowed to control this display, and whether they may right now. */
   remote: { enabled: boolean; phones: StoredPhone[] }
   switches: { micMuted: boolean; bluetooth: boolean }
+  timers: Timer[]
 }
 
 const file = () => join(app.getPath('userData'), 'settings.json')
@@ -28,7 +29,8 @@ function defaults(): Stored {
     pipeline: null,
     lights: null,
     remote: { enabled: false, phones: [] },
-    switches: { micMuted: false, bluetooth: false }
+    switches: { micMuted: false, bluetooth: false },
+    timers: []
   }
 }
 
@@ -45,7 +47,7 @@ function load(): Stored {
 }
 
 export function getSettings(): Settings {
-  const { token, remote: _remote, switches: _switches, ...rest } = load()
+  const { token, remote: _remote, switches: _switches, timers: _timers, ...rest } = load()
   return { ...rest, hasToken: token !== null }
 }
 
@@ -82,6 +84,10 @@ export const saveRemoteSettings = (patch: Partial<Stored['remote']>) =>
 export const getSwitches = () => load().switches
 
 export const saveSwitches = (switches: Stored['switches']) => write({ ...load(), switches })
+
+export const getTimers = () => load().timers
+
+export const saveTimers = (timers: Timer[]) => write({ ...load(), timers })
 
 function write(next: Stored): void {
   // Write beside the file, then swap, so a crash can't leave half a file.

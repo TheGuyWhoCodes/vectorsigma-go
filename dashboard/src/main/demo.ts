@@ -1,4 +1,5 @@
-import type { HomeState, Light, Pipeline } from '../shared/types'
+import type { HomeState, Light, Pipeline, VoiceEvent } from '../shared/types'
+import type { Hearing, HearingEvents } from './conversation'
 import type { HomeEvents, HomeSource } from './homeAssistant'
 
 const light = (id: string, name: string, brightness: number, dimmable = true): Light => ({
@@ -42,19 +43,27 @@ export class DemoHome implements HomeSource {
   }
 
   /** The microphone still works here, so permission and level can be checked. */
-  async startVoice(): Promise<void> {
-    this.events.onVoice({ type: 'ready' })
+  listen(_pipeline: string | null, events: HearingEvents): Hearing {
+    let open = true
+    queueMicrotask(events.onReady)
+    return {
+      send: () => {},
+      finish: () => {
+        if (open) events.onError('Your microphone works. Connect Home Assistant in Settings to get answers.')
+        open = false
+      },
+      cancel: () => void (open = false)
+    }
   }
 
-  sendAudio(): void {}
-
-  finishSpeaking(): void {
-    this.events.onVoice({
-      type: 'error',
-      message: 'Your microphone works. Connect Home Assistant in Settings to get answers.'
-    })
+  ask(_text: string, _pipeline: string | null, emit: (event: VoiceEvent) => void): () => void {
+    emit({ type: 'error', message: "That one isn't for the display itself. Connect Home Assistant in Settings to get answers." })
+    return () => {}
   }
 
-  cancelVoice(): void {}
+  async speak(): Promise<null> {
+    return null
+  }
+
   stop(): void {}
 }

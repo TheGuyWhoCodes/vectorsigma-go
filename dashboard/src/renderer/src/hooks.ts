@@ -38,3 +38,15 @@ export function plainError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
   return text.replace(/^Error invoking remote method '[^']*': (\w*Error: )?/, '')
 }
+
+/** The time, a few times a second while something is counting down. */
+export function useTick(running: boolean): number {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    setNow(Date.now())
+    if (!running) return
+    const timer = setInterval(() => setNow(Date.now()), 200)
+    return () => clearInterval(timer)
+  }, [running])
+  return Math.max(now, Date.now() - 200)
+}

@@ -1,6 +1,6 @@
 # Vector Sigma dashboard
 
-The home screen for the display: the time, the weather, your lights, and a microphone that talks to Home Assistant. It's an Electron app, so the same code runs on a Mac now and on the Pixelbook (with Linux) later.
+The home screen for the display: the time, the weather, your lights, timers, and a microphone that talks to Home Assistant. It's an Electron app, so the same code runs on a Mac now and on the Pixelbook (with Linux) later.
 
 ## Run it
 
@@ -46,6 +46,26 @@ Home shows the time and weather. The ridge along the bottom is the next 24 hours
 - **Lights:** tap one to switch it. Slide up or down on it to dim. More than ten get another view.
 - **Weather:** tap the weather to jump to the six-day forecast.
 - **Voice:** tap the microphone and talk. It stops when you do, or tap again to finish. The screen goes back to where it was afterwards.
+- **Typing:** press `/` on a keyboard and type what you'd say. It works before Home Assistant is set up, so it's also the way to try the display's own commands.
+- **Timers:** say how long, or swipe to Timers and tap one. The next to end shows on every view.
+
+### What the display does itself
+
+These never leave the display. Anything else you say goes to your assistant in Home Assistant.
+
+| Say something like | What happens |
+|---|---|
+| "Set a timer for ten minutes", "Set a pasta timer for nine minutes" | Starts one, up to 24 hours |
+| "How much time is left?", "Add five minutes", "Pause the pasta timer", "Cancel all timers" | Changes them. If it isn't clear which, it asks |
+| "Turn it down", "Volume 40", "Mute", "Unmute" | Changes how loud it is |
+| "Dim the screen", "Brightness 60" | Changes the screen |
+| "Go home", "Show the weather", "Show the lights", "Show my timers" | Opens a view |
+| "Go to sleep", "Wake up", "Mute the microphone" | Works the switches |
+| "Stop", "Never mind" | Stops a timer ringing, or closes the conversation |
+
+Only whole sentences count, so "turn down the TV" still goes to the house. The list is in `src/main/commands.ts`.
+
+When a timer ends, the whole screen lights up and it rings for ten minutes, or until you stop it. It wakes the screen, and never rings quieter than 30% volume. After ten minutes it goes quiet but stays on screen. Timers don't need Home Assistant or the network once they're set, and they survive a restart. On a Mac, an open timer keeps it from dozing off, but closing the lid still puts it to sleep.
 
 A view nobody touches for two minutes goes back home.
 
@@ -70,7 +90,7 @@ Google's Home APIs work on Android and iOS only, so this app can't reach Google 
 ## How it fits together
 
 ```
-src/main             The app itself: window, settings, weather, Home Assistant, voice
+src/main             The app itself: window, settings, weather, Home Assistant, voice, timers
 src/preload          The short list of things the screen may ask for
 src/renderer/src     The screen, in React
   App.tsx            Puts it together, and lists the views
@@ -82,7 +102,9 @@ src/shared           Types that both sides use
 test                 Tests, and the pretend Home Assistant they run against
 ```
 
-`src/main/system.ts` is the device itself: backlight, volume, power and so on. `src/main/remote.ts` is the API for phones, and `src/main/patch.ts` checks what they send. `src/main/homeAssistant.ts` is the only file that knows how Home Assistant works. `src/main/demo.ts` stands in for it until you connect.
+`src/main/system.ts` is the device itself: backlight, volume, power and so on. `src/main/remote.ts` is the API for phones, and `src/main/patch.ts` checks what they send. A conversation takes three steps, in `src/main/conversation.ts`: turn speech into text, see whether it's one of the display's own commands (`commands.ts` understands it, `display.ts` does it), and otherwise ask Home Assistant. The first step is behind a small interface called `Hearing`, so a recognizer on the device could replace Home Assistant's later. `src/main/timers.ts` keeps the timers.
+
+`src/main/homeAssistant.ts` and `src/main/voice.ts` are the only files that know how Home Assistant works. `src/main/demo.ts` stands in for it until you connect.
 
 **To add a view,** write a component in `views/` and add it to the `views` list in `App.tsx`. Start it with a `<header>` holding an `<h1>`, like the others. Swiping, the dots and the return home come with it.
 
@@ -91,7 +113,7 @@ test                 Tests, and the pretend Home Assistant they run against
 The API covers the backlight, volume, microphone mute, screen, Bluetooth, Wi-Fi, temperature, battery, storage, updates, reboot and shutdown. Until they've been tried on the Pixelbook, all but storage are pretend:
 
 - Readings are made up, and Bluetooth, updates, reboot and shutdown do nothing but remember or log it.
-- Brightness shades the picture, volume covers spoken answers, and turning the screen off paints it black. A touch wakes it.
+- Brightness shades the picture, volume covers spoken answers and timers, and turning the screen off paints it black. A touch wakes it.
 - Muting is safe to rely on in the dashboard, which won't listen while muted. Other programs still could.
 
 The API lists the pretend ones under `system.simulated`, so the phone app can say so.
@@ -113,10 +135,9 @@ None of these have been tried on the Pixelbook yet.
 
 ## Not here yet
 
-- **Widgets on the home screen.** The right side is open for them.
-- **Wake word.** You tap to talk for now. On the Pixelbook, Home Assistant's [Linux Voice Assistant](https://github.com/OHF-Voice/linux-voice-assistant) can listen in the background.
-- **The phone app itself.** The API is ready for it.
-- **Real system controls.** See below.
+- **More widgets on the home screen.** Timers are the first, on the right side.
+- **Wake word.** You tap to talk for now. The dashboard will listen for it itself.
+- **Real system controls.** See above.
 - **Spotify, sent web pages and Google Cast.** These will open over the home screen and return to it.
 - **Saving the token on a Linux kiosk.** That needs a keyring service, which a bare install doesn't have.
 - **An on-screen keyboard.** The finished display has no keys, so set it up with a USB one until then.

@@ -1,4 +1,5 @@
-import type { SettingsPatch, SystemPatch } from '../shared/types'
+import { LONGEST_TIMER } from './timers'
+import type { SettingsPatch, SystemPatch, TimerPatch } from '../shared/types'
 
 /** A request that can't be carried out as sent. Its message is safe to show. */
 export class BadRequest extends Error {}
@@ -55,6 +56,16 @@ const SETTINGS: Fields<SettingsPatch> = {
 
 const SYSTEM: Fields<SystemPatch> = { micMuted: yesOrNo, screenOn: yesOrNo, bluetooth: yesOrNo }
 
+const time: [Check, string] = [whole(1, LONGEST_TIMER), `a whole number of seconds, up to ${LONGEST_TIMER}`]
+
+export interface NewTimer {
+  seconds: number
+  label?: string | null
+}
+
+const NEW_TIMER: Fields<NewTimer> = { seconds: time, label: [orNull(text(40)), 'null, or up to 40 letters'] }
+const TIMER: Fields<TimerPatch> = { paused: yesOrNo, add: time }
+
 function read<T extends object>(input: unknown, fields: Fields<T>): T {
   if (!isObject(input)) throw new BadRequest('Send what to change as a JSON object.')
   for (const [field, value] of Object.entries(input)) {
@@ -66,6 +77,14 @@ function read<T extends object>(input: unknown, fields: Fields<T>): T {
 }
 
 export const readSystemPatch = (input: unknown): SystemPatch => read(input, SYSTEM)
+
+export const readTimerPatch = (input: unknown): TimerPatch => read(input, TIMER)
+
+export function readNewTimer(input: unknown): NewTimer {
+  const timer = read(input, NEW_TIMER)
+  if (timer.seconds === undefined) throw new BadRequest('Send how many seconds it should run.')
+  return timer
+}
 
 /** Checks settings that came from another device. */
 export function readPatch(input: unknown): SettingsPatch {

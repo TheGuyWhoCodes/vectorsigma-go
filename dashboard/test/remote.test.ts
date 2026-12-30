@@ -24,7 +24,8 @@ beforeEach(async () => {
     system: {
       simulated: ['reboot'], micMuted: false, screenOn: true, bluetooth: false,
       wifi: null, temperature: null, battery: null, storage: null, updates: null
-    }
+    },
+    timers: []
   }
   host = {
     getState: () => state,
@@ -42,6 +43,9 @@ beforeEach(async () => {
     restart: vi.fn(),
     changeSystem: vi.fn(async (patch) => void (state = { ...state, system: { ...state.system, ...patch } })),
     runSystem: vi.fn(),
+    startTimer: vi.fn(),
+    changeTimer: vi.fn((id: string) => id === 'pasta'),
+    stopTimer: vi.fn((id: string) => id === 'pasta'),
     getRemoteSettings: () => saved,
     saveRemoteSettings: (patch) => void (saved = { ...saved, ...patch }),
     findAddress: async (port) => ({ url: `http://127.0.0.1:${port}`, tailscale: 'missing', command: '' }),
@@ -81,7 +85,8 @@ test('nothing answers without a key, whatever is asked', async () => {
   for (const [method, path] of [
     ['GET', '/v1/state'], ['PATCH', '/v1/settings'], ['GET', '/v1/places?q=boulder'], ['GET', '/v1/pipelines'],
     ['GET', '/v1/screen'], ['POST', '/v1/home'], ['POST', '/v1/restart'], ['PATCH', '/v1/system'],
-    ['POST', '/v1/system/reboot'], ['POST', '/v1/system/shutdown'], ['POST', '/v1/system/updates'], ['DELETE', '/v1/pair'], ['GET', '/nope']
+    ['POST', '/v1/system/reboot'], ['POST', '/v1/system/shutdown'], ['POST', '/v1/system/updates'], ['DELETE', '/v1/pair'],
+    ['POST', '/v1/timers'], ['PATCH', '/v1/timers/pasta'], ['DELETE', '/v1/timers/pasta'], ['GET', '/nope']
   ]) {
     expect((await call(method, path)).status, path).toBe(401)
     expect((await call(method, path, { key: 'x'.repeat(43) })).status, path).toBe(401)
@@ -201,6 +206,32 @@ test('system controls take only what is on the list, and say when they pretend',
   expect(await (await call('POST', '/v1/system/shutdown', { key })).json()).toEqual({ simulated: false })
   await vi.waitFor(() => expect(host.runSystem).toHaveBeenCalledWith('shutDown'))
   expect((await call('POST', '/v1/system/format', { key })).status).toBe(404)
+})
+
+test('timers can be started, changed and stopped, within reason', async () => {
+  const { key } = await pair()
+  const started = await call('POST', '/v1/timers', { key, body: { seconds: 540, label: 'pasta' } })
+  expect(started.status).toBe(201)
+  expect(await started.json()).toEqual(state)
+  expect((await call('POST', '/v1/timers', { key, body: { seconds: 60 } })).status).toBe(201)
+  expect(vi.mocked(host.startTimer).mock.calls).toEqual([[540, 'pasta'], [60, null]])
+  for (const body of [{}, { seconds: 0 }, { seconds: 1.5 }, { seconds: 86_401 }, { seconds: '60' }, { seconds: 60, label: 'x'.repeat(41) }, { seconds: 60, ring: true }, []]) {
+    expect((await call('POST', '/v1/timers', { key, body })).status, JSON.stringify(body)).toBe(400)
+  }
+  expect(host.startTimer).toHaveBeenCalledTimes(2)
+
+  expect((await call('PATCH', '/v1/timers/pasta', { key, body: { add: 60 } })).status).toBe(200)
+  expect((await call('PATCH', '/v1/timers/pasta', { key, body: { add: -60 } })).status).toBe(400)
+  expect((await call('PATCH', '/v1/timers/eggs', { key, body: { paused: true } })).status).toBe(404)
+  expect((await call('DELETE', '/v1/timers/pasta', { key })).status).toBe(200)
+  expect((await call('DELETE', '/v1/timers/eggs', { key })).status).toBe(404)
+  expect(vi.mocked(host.changeTimer).mock.calls).toEqual([['pasta', { add: 60 }], ['eggs', { paused: true }]])
+
+  vi.mocked(host.startTimer).mockImplementationOnce(() => {
+    throw new Error("That's 12 timers already.")
+  })
+  const full = await call('POST', '/v1/timers', { key, body: { seconds: 60 } })
+  expect([full.status, await full.json()]).toEqual([409, { error: "That's 12 timers already." }])
 })
 
 test('turning it off closes everything, and keeps the phones for later', async () => {

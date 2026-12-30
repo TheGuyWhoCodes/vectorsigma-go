@@ -43,3 +43,12 @@ export const GearIcon = () => (
     <circle cx="16" cy="33" r="5" />
   </svg>
 )
+
+const icon = (path: string) => () => (
+  <svg className="line-icon" viewBox="0 0 48 48" aria-hidden="true">
+    <path d={path} />
+  </svg>
+)
+export const PauseIcon = icon('M17 13v22M31 13v22')
+export const PlayIcon = icon('M17 11l20 13-20 13Z')
+export const CloseIcon = icon('M13 13l22 22M35 13L13 35')

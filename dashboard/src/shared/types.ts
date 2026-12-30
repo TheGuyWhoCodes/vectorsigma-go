@@ -102,9 +102,39 @@ export interface Pipeline {
   name: string
 }
 
+export interface Timer {
+  id: string
+  /** What it's for, or null. */
+  label: string | null
+  /** Seconds it runs in all, with any time added. */
+  length: number
+  state: 'running' | 'paused' | 'done'
+  /** When it ends or ended, in milliseconds since the epoch. Null while paused. */
+  endsAt: number | null
+  /** Seconds left while paused, and null otherwise. */
+  left: number | null
+}
+
+export interface TimerPatch {
+  paused?: boolean
+  /** Seconds to add. A timer that's done starts again with these. */
+  add?: number
+}
+
+export interface TimersState {
+  timers: Timer[]
+  /** Whether there's something to make noise about. */
+  ringing: boolean
+}
+
+/** Views that can be asked for by name. */
+export type ViewName = 'home' | 'lights' | 'timers' | 'weather'
+
 export type VoiceEvent =
   | { type: 'ready' }
   | { type: 'heard'; text: string }
+  /** The display did it itself. Null when there is nothing left to say. */
+  | { type: 'handled'; text: string | null }
   | { type: 'reply'; text: string }
   | { type: 'speech'; url: string }
   | { type: 'done' }
@@ -158,6 +188,7 @@ export interface DeviceState {
   home: HomeState
   weather: { state: WeatherState['state']; temperature?: number; code?: number }
   system: SystemState
+  timers: Timer[]
 }
 
 /** Where phones can reach this display. */
@@ -205,11 +236,21 @@ export interface DashboardApi {
   startPairing(): Promise<void>
   stopPairing(): Promise<void>
   removePhone(id: string): Promise<void>
-  onGoHome(listener: () => void): () => void
+
+  getTimers(): Promise<TimersState>
+  onTimers(listener: (timers: TimersState) => void): () => void
+  startTimer(seconds: number, label?: string): Promise<void>
+  changeTimer(id: string, patch: TimerPatch): Promise<void>
+  /** Cancels a timer, or stops it ringing. */
+  stopTimer(id: string): Promise<void>
+
+  onShow(listener: (view: ViewName) => void): () => void
 
   startVoice(): Promise<void>
   sendAudio(chunk: ArrayBuffer): void
   finishSpeaking(): void
   cancelVoice(): void
+  /** The same as saying it out loud. */
+  askText(text: string): void
   onVoice(listener: (event: VoiceEvent) => void): () => void
 }

@@ -9,7 +9,8 @@ Everything is JSON. Send `Authorization: Bearer <key>` with every request except
 | 400 | Something in the request is wrong. Nothing was changed |
 | 401 | This phone isn't paired, or was removed. Forget the key and pair again |
 | 403 | The pairing code was wrong, used or too old |
-| 404, 413, 415 | No such address, too much data, not JSON |
+| 404, 413, 415 | No such address or timer, too much data, not JSON |
+| 409 | There are too many timers, or one would run for over 24 hours |
 | 502 | Home Assistant, the place search or the device itself didn't do it |
 | 503 | The screen can't be pictured right now |
 
@@ -73,7 +74,10 @@ POST /v1/pair
     "battery": { "percent": 82, "charging": true },
     "storage": { "free": 90, "total": 128 },
     "updates": 2
-  }
+  },
+  "timers": [
+    { "id": "...", "label": "pasta", "length": 540, "state": "running", "endsAt": 1798592400000, "left": null }
+  ]
 }
 ```
 
@@ -82,6 +86,8 @@ POST /v1/pair
 - `weather.state` is `no-place`, `loading`, `ready` or `error`. Only `ready` has the other two. `code` is a WMO weather code.
 - `system.simulated` lists the controls that only pretend on this device. Mark them in the app: their readings are made up.
 - `system.temperature` is in Celsius, `storage` in gigabytes, and `wifi.signal` from 0 to 100. Any reading is null when the device can't say.
+
+- `timers` are described under Timers, below.
 
 `GET /v1/events` is a WebSocket. It sends the same object when you connect, and again whenever something changes. It ignores what you send. Close code 4001 means the phone was removed.
 
@@ -94,7 +100,7 @@ POST /v1/pair
 | `name` | Up to 40 letters |
 | `brightness` | 10 to 100 |
 | `dimAtNight` | Takes brightness down to two fifths from sunset to sunrise |
-| `volume` | 0 to 100, for spoken answers |
+| `volume` | 0 to 100, for spoken answers and timers. Timers never ring below 30 |
 | `place` | One from `/v1/places`, or null |
 | `units` | `fahrenheit` or `celsius` |
 | `pipeline` | An id from `/v1/pipelines`, or null for Home Assistant's preferred one |
@@ -121,6 +127,27 @@ These answer with 202 and `{ "simulated": true }` when nothing will really happe
 | `POST /v1/system/updates` | Installs waiting updates |
 
 Brightness and volume stay under Settings. They work the same once the real ones are in.
+
+## Timers
+
+They run on the display. Work out the countdown from `endsAt`: nothing is sent each second.
+
+| Field | Value |
+|---|---|
+| `label` | What it's for, or null |
+| `length` | Seconds it runs in all, with any time added |
+| `state` | `running`, `paused` or `done`. One that's done stays until someone stops it |
+| `endsAt` | When it ends or ended, in milliseconds since 1970. Null while paused |
+| `left` | Seconds left while paused, and otherwise null |
+
+| Request | What it does |
+|---|---|
+| `POST /v1/timers` with `{ "seconds": 540, "label": "pasta" }` | Starts one, for 1 to 86400 seconds. The label can be left out. Answers 201 |
+| `PATCH /v1/timers/<id>` with `{ "add": 60 }` | Adds time. One that's done starts again with it |
+| `PATCH /v1/timers/<id>` with `{ "paused": true }` | Pauses it, or carries on with false |
+| `DELETE /v1/timers/<id>` | Cancels it, or stops it ringing |
+
+All of them answer with the new state. There can be 12 at once.
 
 ## The rest
 
